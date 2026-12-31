@@ -1,0 +1,111 @@
+:root {
+  font-family: system-ui, sans-serif;
+  line-height: 1.5;
+  color: #1f2328;
+  background: #f6f8fa;
+}
+
+body {
+  margin: 0;
+}
+
+main {
+  max-width: 1000px;
+  margin: 0 auto;
+  padding: 16px;
+}
+
+form {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+label {
+  flex-basis: 100%;
+  font-weight: 600;
+}
+
+input {
+  flex: 1;
+  min-width: 0;
+}
+
+input,
+button {
+  font: inherit;
+  padding: 8px 12px;
+  border: 1px solid #8c959f;
+  border-radius: 6px;
+}
+
+button {
+  background: #0969da;
+  border-color: #0969da;
+  color: white;
+  cursor: pointer;
+}
+
+button:disabled {
+  background: #8c959f;
+  border-color: #8c959f;
+  cursor: not-allowed;
+}
+
+.status {
+  color: #57606a;
+}
+
+.columns {
+  display: grid;
+  grid-template-columns: 3fr 2fr;
+  gap: 16px;
+}
+
+section {
+  min-width: 0;
+  padding: 0 16px 8px;
+  background: white;
+  border: 1px solid #d0d7de;
+  border-radius: 6px;
+}
+
+h2 {
+  font-size: 1rem;
+}
+
+.message {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  padding: 8px 12px;
+  border-radius: 6px;
+  background: #f6f8fa;
+}
+
+.message strong {
+  display: block;
+  font-size: 0.75rem;
+  text-transform: uppercase;
+  color: #57606a;
+}
+
+.message.user {
+  background: #ddf4ff;
+}
+
+.message.note {
+  background: #fff8c5;
+  font-size: 0.875rem;
+}
+
+ol {
+  padding-left: 20px;
+  overflow-wrap: anywhere;
+  font-size: 0.875rem;
+}
+
+@media (max-width: 700px) {
+  .columns {
+    grid-template-columns: 1fr;
+  }
+}
