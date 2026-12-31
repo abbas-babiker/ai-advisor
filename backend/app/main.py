@@ -22,7 +22,7 @@ app = FastAPI(title="AI agent skeleton")
 pending_inputs: dict[str, dict | Command] = {}
 
 
-class StartRequest(BaseModel):
+class MessageRequest(BaseModel):
     message: str
 
 
@@ -33,6 +33,11 @@ class Approve(BaseModel):
 class Edit(BaseModel):
     action: Literal["edit"]
     args: dict
+
+
+class Reject(BaseModel):
+    action: Literal["reject"]
+    reason: str = ""
 
 
 @lru_cache
@@ -52,8 +57,21 @@ def message_to_dict(message: AnyMessage) -> dict:
 
 
 @app.post("/runs")
-def start_run(request: StartRequest) -> dict:
+def start_run(request: MessageRequest) -> dict:
     run_id = str(uuid.uuid4())
+    pending_inputs[run_id] = {"messages": [HumanMessage(request.message)]}
+    return {"run_id": run_id}
+
+
+# A follow-up question goes to the same run: the checkpointer already holds the earlier messages,
+# so the LLM sees the whole conversation.
+@app.post("/runs/{run_id}/messages")
+def add_message(run_id: str, request: MessageRequest) -> dict:
+    state = get_graph().get_state(run_config(run_id))
+    if not state.values:
+        raise HTTPException(404, "Run not found")
+    if state.next:
+        raise HTTPException(409, "This run has not finished: it is paused, still working, or it failed")
     pending_inputs[run_id] = {"messages": [HumanMessage(request.message)]}
     return {"run_id": run_id}
 
@@ -84,7 +102,7 @@ def stream_run(run_id: str, graph_input: Annotated[dict | Command, Depends(take_
 
 
 @app.post("/runs/{run_id}/resume")
-def resume_run(run_id: str, decision: Approve | Edit) -> dict:
+def resume_run(run_id: str, decision: Approve | Edit | Reject) -> dict:
     if not get_graph().get_state(run_config(run_id)).interrupts:
         raise HTTPException(404, "This run is not waiting for approval")
     pending_inputs[run_id] = Command(resume=decision.model_dump())

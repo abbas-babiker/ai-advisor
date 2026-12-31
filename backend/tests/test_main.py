@@ -11,10 +11,10 @@ from tests.test_agent import TOOL_CALL, FakeLLM
 # The route functions are called directly, so these tests need no HTTP client.
 @pytest.fixture
 def run_id(monkeypatch) -> str:
-    responses = [AIMessage("", tool_calls=[TOOL_CALL]), AIMessage("Done.")]
+    responses = [AIMessage("", tool_calls=[TOOL_CALL]), AIMessage("Done."), AIMessage("Second answer.")]
     graph = build_graph(FakeLLM(responses=responses), InMemorySaver())
     monkeypatch.setattr(main, "get_graph", lambda: graph)
-    return main.start_run(main.StartRequest(message="hi"))["run_id"]
+    return main.start_run(main.MessageRequest(message="hi"))["run_id"]
 
 
 def stream_events(run_id: str) -> list[dict]:
@@ -37,6 +37,42 @@ def test_resume_with_edit_streams_the_rest_of_the_run(run_id):
     assert [event.get("node", event["type"]) for event in events] == ["approval", "tools", "llm", "done"]
     assert events[1]["messages"][0]["text"] == "Dummy result for 'dogs'"
     assert [message["role"] for message in events[2]["messages"]] == ["note", "ai"]
+
+
+def test_resume_with_reject_returns_the_rejection_instead_of_running_the_tool(run_id):
+    stream_events(run_id)
+
+    main.resume_run(run_id, main.Reject(action="reject", reason="not needed"))
+    events = stream_events(run_id)
+
+    assert [event.get("node", event["type"]) for event in events] == ["approval", "tools", "llm", "done"]
+    assert events[1]["messages"][0]["text"] == "The user rejected this tool call. Reason: not needed"
+
+
+def test_follow_up_question_is_answered_on_the_same_run(run_id):
+    stream_events(run_id)
+    main.resume_run(run_id, main.Approve(action="approve"))
+    stream_events(run_id)
+
+    main.add_message(run_id, main.MessageRequest(message="and again"))
+    events = stream_events(run_id)
+
+    assert [event["type"] for event in events] == ["step", "done"]
+    assert events[0]["messages"][0]["text"] == "Second answer."
+
+
+def test_follow_up_question_is_refused_while_the_run_is_paused(run_id):
+    stream_events(run_id)
+
+    with pytest.raises(HTTPException) as error:
+        main.add_message(run_id, main.MessageRequest(message="and again"))
+    assert error.value.status_code == 409
+
+
+def test_follow_up_question_is_refused_for_an_unknown_run(run_id):
+    with pytest.raises(HTTPException) as error:
+        main.add_message("no-such-run", main.MessageRequest(message="hi"))
+    assert error.value.status_code == 404
 
 
 def test_stream_is_rejected_when_nothing_is_pending(run_id):

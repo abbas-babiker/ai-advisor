@@ -77,6 +77,38 @@ def test_edit_adds_a_note_for_the_llm_after_the_tool_result():
     assert state["edit_note"] == ""
 
 
+def test_reject_skips_the_tool_and_gives_the_llm_the_reason():
+    graph = start_run([AIMessage("", tool_calls=[TOOL_CALL]), AIMessage("Done.")])
+
+    graph.invoke(Command(resume={"action": "reject", "reason": "wrong animal"}), CONFIG)
+
+    messages = graph.get_state(CONFIG).values["messages"]
+    assert message_types(graph) == ["human", "ai", "tool", "ai"]
+    assert messages[2].content == "The user rejected this tool call. Reason: wrong animal"
+
+
+def test_a_rejection_does_not_carry_over_to_the_next_tool_call():
+    # The second request reuses the id of the rejected one, which some providers do.
+    first_request = AIMessage("", tool_calls=[TOOL_CALL])
+    second_request = AIMessage("", tool_calls=[TOOL_CALL])
+    graph = start_run([first_request, second_request, AIMessage("Done.")])
+
+    graph.invoke(Command(resume={"action": "reject", "reason": ""}), CONFIG)
+    graph.invoke(Command(resume={"action": "approve"}), CONFIG)
+
+    messages = graph.get_state(CONFIG).values["messages"]
+    assert messages[2].content == "The user rejected this tool call."
+    assert messages[4].content == "Dummy result for 'cats'"
+
+
+def test_a_second_question_on_the_same_run_continues_the_conversation():
+    graph = start_run([AIMessage("Hello!"), AIMessage("Hello again!")])
+
+    graph.invoke({"messages": [HumanMessage("and again")]}, CONFIG)
+
+    assert message_types(graph) == ["human", "ai", "human", "ai"]
+
+
 def test_edit_with_unchanged_arguments_counts_as_approve():
     graph = start_run([AIMessage("", tool_calls=[TOOL_CALL]), AIMessage("Done.")])
 
