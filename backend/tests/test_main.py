@@ -5,7 +5,7 @@ from langgraph.checkpoint.memory import InMemorySaver
 
 from app import main
 from app.agent import build_graph
-from tests.test_agent import TOOL_CALL, FakeLLM
+from tests.test_agent import SECOND_TOOL_CALL, TOOL_CALL, FakeLLM
 
 
 # The route functions are called directly, so these tests need no HTTP client.
@@ -48,6 +48,20 @@ def test_resume_with_reject_returns_the_rejection_instead_of_running_the_tool(co
 
     assert [event.get("node", event["type"]) for event in events] == ["approval", "tools", "llm", "done"]
     assert events[1]["messages"][0]["text"] == "The user rejected this tool call. Reason: not needed"
+
+
+def test_stream_asks_for_each_tool_call_of_one_turn(monkeypatch, conversation_id):
+    responses = [AIMessage("", tool_calls=[TOOL_CALL, SECOND_TOOL_CALL]), AIMessage("Done.")]
+    graph = build_graph(FakeLLM(responses=responses), InMemorySaver())
+    monkeypatch.setattr(main, "get_graph", lambda: graph)
+    stream_events(conversation_id)
+
+    main.resume_conversation(conversation_id, main.Approve(action="approve"))
+    events = stream_events(conversation_id)
+
+    assert [event["type"] for event in events] == ["interrupt"]
+    assert events[0]["tool_call"]["args"] == {"query": "dogs"}
+    assert main.get_conversation(conversation_id)["pending_tool_call"]["id"] == "call_2"
 
 
 def test_follow_up_question_is_answered_in_the_same_conversation(conversation_id):

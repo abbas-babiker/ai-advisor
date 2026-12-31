@@ -25,31 +25,36 @@ def route_after_llm(state: AgentState) -> Literal["approval", "__end__"]:
     return "approval" if state["messages"][-1].tool_calls else END
 
 
-def ask_approval(state: AgentState) -> dict:
-    ai_message = state["messages"][-1]
-    # shortcut: only the first tool call is shown and editable, upgrade when the LLM may call several tools at once
-    tool_call = ai_message.tool_calls[0]
-    # interrupt() pauses the run here. On resume this node runs again and interrupt() returns the decision.
-    decision = interrupt({"tool_call": tool_call})
-    if decision["action"] == "reject":
-        reason = f" Reason: {decision['reason']}" if decision.get("reason") else ""
-        return {"rejections": {tool_call["id"]: f"The user rejected this tool call.{reason}"}}
-    if decision["action"] == "approve" or decision["args"] == tool_call["args"]:
-        return {"rejections": {}}
-    edited_call = {**tool_call, "args": decision["args"]}
-    # Same id as the original message, so add_messages replaces it instead of appending.
-    edited_message = AIMessage(
-        content=ai_message.text,
-        tool_calls=[edited_call, *ai_message.tool_calls[1:]],
-        id=ai_message.id,
-    )
-    edit_note = (
+def describe_edit(tool_call: dict, new_args: dict) -> str:
+    return (
         "Automated note from the approval step: "
         f"the user reviewed your call to {tool_call['name']} and changed the arguments "
-        f"from {json.dumps(tool_call['args'])} to {json.dumps(decision['args'])}. "
+        f"from {json.dumps(tool_call['args'])} to {json.dumps(new_args)}. "
         "Treat the user's version as what they want and continue from there."
     )
-    return {"messages": [edited_message], "edit_note": edit_note, "rejections": {}}
+
+
+def ask_approval(state: AgentState) -> dict:
+    ai_message = state["messages"][-1]
+    # One interrupt() per tool call, and each one pauses the run. On every resume this node runs again
+    # from its start: the calls already decided get their decision back, and the next interrupt() pauses.
+    decisions = [interrupt({"tool_call": tool_call}) for tool_call in ai_message.tool_calls]
+    rejections: dict[str, str] = {}
+    edit_notes: list[str] = []
+    reviewed_calls: list[dict] = []
+    for tool_call, decision in zip(ai_message.tool_calls, decisions):
+        if decision["action"] == "reject":
+            reason = f" Reason: {decision['reason']}" if decision.get("reason") else ""
+            rejections[tool_call["id"]] = f"The user rejected this tool call.{reason}"
+        elif decision["action"] == "edit" and decision["args"] != tool_call["args"]:
+            edit_notes.append(describe_edit(tool_call, decision["args"]))
+            tool_call = {**tool_call, "args": decision["args"]}
+        reviewed_calls.append(tool_call)
+    if not edit_notes:
+        return {"rejections": rejections}
+    # Same id as the original message, so add_messages replaces it instead of appending.
+    edited_message = AIMessage(content=ai_message.text, tool_calls=reviewed_calls, id=ai_message.id)
+    return {"messages": [edited_message], "edit_note": "\n".join(edit_notes), "rejections": rejections}
 
 
 def skip_rejected(
