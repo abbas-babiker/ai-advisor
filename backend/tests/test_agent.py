@@ -61,9 +61,28 @@ def test_edit_runs_the_tool_with_the_edited_arguments():
     graph.invoke(Command(resume={"action": "edit", "args": {"query": "dogs"}}), CONFIG)
 
     messages = graph.get_state(CONFIG).values["messages"]
-    assert message_types(graph) == ["human", "ai", "tool", "ai"]
+    assert message_types(graph) == ["human", "ai", "tool", "human", "ai"]
     assert messages[1].tool_calls[0]["args"] == {"query": "dogs"}
     assert messages[2].content == "Dummy result for 'dogs'"
+
+
+def test_edit_adds_a_note_for_the_llm_after_the_tool_result():
+    graph = start_run([AIMessage("", tool_calls=[TOOL_CALL]), AIMessage("Done.")])
+
+    graph.invoke(Command(resume={"action": "edit", "args": {"query": "dogs"}}), CONFIG)
+
+    state = graph.get_state(CONFIG).values
+    note = state["messages"][3].content
+    assert 'from {"query": "cats"} to {"query": "dogs"}' in note
+    assert state["edit_note"] == ""
+
+
+def test_edit_with_unchanged_arguments_counts_as_approve():
+    graph = start_run([AIMessage("", tool_calls=[TOOL_CALL]), AIMessage("Done.")])
+
+    graph.invoke(Command(resume={"action": "edit", "args": {"query": "cats"}}), CONFIG)
+
+    assert message_types(graph) == ["human", "ai", "tool", "ai"]
 
 
 def test_edit_drops_the_stale_copy_of_the_tool_call_from_the_content():

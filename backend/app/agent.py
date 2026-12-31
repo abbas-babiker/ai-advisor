@@ -29,7 +29,7 @@ def ask_approval(state: AgentState) -> dict:
     tool_call = ai_message.tool_calls[0]
     # interrupt() pauses the run here. On resume this node runs again and interrupt() returns the decision.
     decision = interrupt({"tool_call": tool_call})
-    if decision["action"] == "approve":
+    if decision["action"] == "approve" or decision["args"] == tool_call["args"]:
         return {}
     edited_call = {**tool_call, "args": decision["args"]}
     # Same id as the original message, so add_messages replaces it instead of appending.
@@ -38,14 +38,23 @@ def ask_approval(state: AgentState) -> dict:
         tool_calls=[edited_call, *ai_message.tool_calls[1:]],
         id=ai_message.id,
     )
-    return {"messages": [edited_message]}
+    edit_note = (
+        "Automated note from the approval step: "
+        f"the user reviewed your call to {tool_call['name']} and changed the arguments "
+        f"from {json.dumps(tool_call['args'])} to {json.dumps(decision['args'])}. "
+        "Treat the user's version as what they want and continue from there."
+    )
+    return {"messages": [edited_message], "edit_note": edit_note}
 
 
 def build_graph(llm: BaseChatModel, checkpointer: BaseCheckpointSaver) -> CompiledStateGraph:
     llm_with_tools = llm.bind_tools(TOOLS)
 
     def call_llm(state: AgentState) -> dict:
-        return {"messages": [llm_with_tools.invoke(state["messages"])]}
+        # The note is added here, after the tool result: providers reject a message between a tool call and its result.
+        note = [HumanMessage(state["edit_note"])] if state.get("edit_note") else []
+        response = llm_with_tools.invoke(state["messages"] + note)
+        return {"messages": [*note, response], "edit_note": ""}
 
     builder = StateGraph(AgentState)
     builder.add_node("llm", call_llm)
@@ -70,7 +79,8 @@ def print_steps(graph: CompiledStateGraph, graph_input: dict | Command, config: 
             if node == "__interrupt__":
                 return update[0].value
             for message in (update or {}).get("messages", []):
-                print(f"[{node}] {message.text or message.tool_calls}")
+                label = "note" if message.type == "human" else node
+                print(f"[{label}] {message.text or message.tool_calls}")
     return None
 
 
