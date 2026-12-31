@@ -8,6 +8,7 @@ from app.agent import build_graph
 
 CONFIG = {"configurable": {"thread_id": "test-run"}}
 TOOL_CALL = {"name": "dummy_lookup", "args": {"query": "cats"}, "id": "call_1"}
+SECOND_TOOL_CALL = {"name": "dummy_lookup", "args": {"query": "dogs"}, "id": "call_2"}
 
 
 class FakeLLM(FakeMessagesListChatModel):
@@ -107,6 +108,34 @@ def test_a_second_question_on_the_same_run_continues_the_conversation():
     graph.invoke({"messages": [HumanMessage("and again")]}, CONFIG)
 
     assert message_types(graph) == ["human", "ai", "human", "ai"]
+
+
+def test_every_tool_call_of_one_turn_is_reviewed():
+    graph = start_run([AIMessage("", tool_calls=[TOOL_CALL, SECOND_TOOL_CALL]), AIMessage("Done.")])
+    assert graph.get_state(CONFIG).interrupts[0].value["tool_call"]["id"] == "call_1"
+
+    graph.invoke(Command(resume={"action": "approve"}), CONFIG)
+    assert graph.get_state(CONFIG).interrupts[0].value["tool_call"]["id"] == "call_2"
+    assert message_types(graph) == ["human", "ai"]
+
+    graph.invoke(Command(resume={"action": "reject", "reason": "no dogs"}), CONFIG)
+
+    messages = graph.get_state(CONFIG).values["messages"]
+    assert message_types(graph) == ["human", "ai", "tool", "tool", "ai"]
+    assert messages[2].content == "Dummy result for 'cats'"
+    assert messages[3].content == "The user rejected this tool call. Reason: no dogs"
+
+
+def test_editing_the_second_tool_call_leaves_the_first_one_unchanged():
+    graph = start_run([AIMessage("", tool_calls=[TOOL_CALL, SECOND_TOOL_CALL]), AIMessage("Done.")])
+
+    graph.invoke(Command(resume={"action": "approve"}), CONFIG)
+    graph.invoke(Command(resume={"action": "edit", "args": {"query": "birds"}}), CONFIG)
+
+    messages = graph.get_state(CONFIG).values["messages"]
+    assert [call["args"]["query"] for call in messages[1].tool_calls] == ["cats", "birds"]
+    assert [message.content for message in messages[2:4]] == ["Dummy result for 'cats'", "Dummy result for 'birds'"]
+    assert 'from {"query": "dogs"} to {"query": "birds"}' in messages[4].content
 
 
 def test_edit_with_unchanged_arguments_counts_as_approve():
