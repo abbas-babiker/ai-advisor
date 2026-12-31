@@ -8,14 +8,25 @@ export type RunEvent =
   | { type: 'done' }
   | { type: 'error'; message: string }
 
-export async function startRun(message: string): Promise<string> {
-  const response = await fetch('/runs', {
+export type Decision = { action: 'approve' } | { action: 'edit'; args: Record<string, unknown> }
+
+async function postJson(path: string, body: unknown): Promise<{ run_id: string }> {
+  const response = await fetch(path, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ message }),
+    body: JSON.stringify(body),
   })
   if (!response.ok) throw new Error(`The server answered ${response.status}`)
-  return (await response.json()).run_id
+  return response.json()
+}
+
+export async function startRun(message: string): Promise<string> {
+  return (await postJson('/runs', { message })).run_id
+}
+
+// After this call the run is ready to continue: open the stream again to see the rest.
+export async function resumeRun(runId: string, decision: Decision): Promise<void> {
+  await postJson(`/runs/${runId}/resume`, decision)
 }
 
 export function streamRun(runId: string, onEvent: (event: RunEvent) => void): void {
