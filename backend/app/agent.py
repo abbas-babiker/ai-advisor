@@ -79,6 +79,8 @@ def print_steps(graph: CompiledStateGraph, graph_input: dict | Command, config: 
             if node == "__interrupt__":
                 return update[0].value
             for message in (update or {}).get("messages", []):
+                # Nodes never emit the user's own message (it is the graph input),
+                # so a human message here is always the edit note.
                 label = "note" if message.type == "human" else node
                 print(f"[{label}] {message.text or message.tool_calls}")
     return None
