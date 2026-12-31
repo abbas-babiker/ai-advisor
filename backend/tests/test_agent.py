@@ -64,3 +64,18 @@ def test_edit_runs_the_tool_with_the_edited_arguments():
     assert message_types(graph) == ["human", "ai", "tool", "ai"]
     assert messages[1].tool_calls[0]["args"] == {"query": "dogs"}
     assert messages[2].content == "Dummy result for 'dogs'"
+
+
+def test_edit_drops_the_stale_copy_of_the_tool_call_from_the_content():
+    # Some providers (OpenAI Responses format) repeat the tool call inside the message content.
+    content = [
+        {"type": "text", "text": "Let me check."},
+        {"type": "function_call", "name": "dummy_lookup", "arguments": '{"query": "cats"}', "call_id": "call_1"},
+    ]
+    graph = start_run([AIMessage(content, tool_calls=[TOOL_CALL]), AIMessage("Done.")])
+
+    graph.invoke(Command(resume={"action": "edit", "args": {"query": "dogs"}}), CONFIG)
+
+    edited_message = graph.get_state(CONFIG).values["messages"][1]
+    assert edited_message.content == "Let me check."
+    assert edited_message.tool_calls[0]["args"] == {"query": "dogs"}

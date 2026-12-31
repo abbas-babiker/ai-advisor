@@ -34,7 +34,7 @@ def ask_approval(state: AgentState) -> dict:
     edited_call = {**tool_call, "args": decision["args"]}
     # Same id as the original message, so add_messages replaces it instead of appending.
     edited_message = AIMessage(
-        content=ai_message.content,
+        content=ai_message.text,
         tool_calls=[edited_call, *ai_message.tool_calls[1:]],
         id=ai_message.id,
     )
@@ -70,7 +70,7 @@ def print_steps(graph: CompiledStateGraph, graph_input: dict | Command, config: 
             if node == "__interrupt__":
                 return update[0].value
             for message in (update or {}).get("messages", []):
-                print(f"[{node}] {message.content or message.tool_calls}")
+                print(f"[{node}] {message.text or message.tool_calls}")
     return None
 
 
