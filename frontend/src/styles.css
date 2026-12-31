@@ -9,10 +9,45 @@ body {
   margin: 0;
 }
 
-main {
-  max-width: 1000px;
+.layout {
+  display: grid;
+  grid-template-columns: 240px 1fr;
+  gap: 16px;
+  max-width: 1240px;
   margin: 0 auto;
   padding: 16px;
+}
+
+main {
+  min-width: 0;
+}
+
+nav ul {
+  list-style: none;
+  padding: 0;
+}
+
+.conversation {
+  display: block;
+  width: 100%;
+  margin-bottom: 4px;
+  text-align: left;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  background: white;
+  border-color: #d0d7de;
+  color: inherit;
+}
+
+.conversation[aria-current='true'] {
+  border-color: #0969da;
+  background: #ddf4ff;
+}
+
+.conversation small {
+  display: block;
+  color: #57606a;
 }
 
 form {
@@ -32,7 +67,8 @@ input {
 }
 
 input,
-button {
+button,
+textarea {
   font: inherit;
   padding: 8px 12px;
   border: 1px solid #8c959f;
@@ -105,6 +141,7 @@ ol {
 }
 
 @media (max-width: 700px) {
+  .layout,
   .columns {
     grid-template-columns: 1fr;
   }
@@ -115,14 +152,16 @@ ol {
   border-color: #bf8700;
 }
 
-textarea {
+textarea,
+.approval input {
   display: block;
   box-sizing: border-box;
   width: 100%;
+  margin-bottom: 8px;
+}
+
+textarea {
   font: 0.875rem ui-monospace, monospace;
-  padding: 8px 12px;
-  border: 1px solid #8c959f;
-  border-radius: 6px;
 }
 
 .actions {
@@ -134,6 +173,15 @@ textarea {
 button.secondary {
   background: white;
   color: #0969da;
+}
+
+button.secondary:disabled {
+  color: #8c959f;
+}
+
+button.danger {
+  background: #cf222e;
+  border-color: #cf222e;
 }
 
 .error {

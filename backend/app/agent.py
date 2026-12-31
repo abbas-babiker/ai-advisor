@@ -2,15 +2,17 @@ import json
 import sqlite3
 import sys
 import uuid
+from collections.abc import Callable
 from typing import Literal
 
 from langchain_core.language_models import BaseChatModel
-from langchain_core.messages import AIMessage, HumanMessage
+from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
 from langgraph.checkpoint.base import BaseCheckpointSaver
 from langgraph.checkpoint.sqlite import SqliteSaver
 from langgraph.graph import END, START, StateGraph
 from langgraph.graph.state import CompiledStateGraph
 from langgraph.prebuilt import ToolNode
+from langgraph.prebuilt.tool_node import ToolCallRequest
 from langgraph.types import Command, interrupt
 
 from app.config import Settings
@@ -29,8 +31,11 @@ def ask_approval(state: AgentState) -> dict:
     tool_call = ai_message.tool_calls[0]
     # interrupt() pauses the run here. On resume this node runs again and interrupt() returns the decision.
     decision = interrupt({"tool_call": tool_call})
+    if decision["action"] == "reject":
+        reason = f" Reason: {decision['reason']}" if decision.get("reason") else ""
+        return {"rejections": {tool_call["id"]: f"The user rejected this tool call.{reason}"}}
     if decision["action"] == "approve" or decision["args"] == tool_call["args"]:
-        return {}
+        return {"rejections": {}}
     edited_call = {**tool_call, "args": decision["args"]}
     # Same id as the original message, so add_messages replaces it instead of appending.
     edited_message = AIMessage(
@@ -44,7 +49,19 @@ def ask_approval(state: AgentState) -> dict:
         f"from {json.dumps(tool_call['args'])} to {json.dumps(decision['args'])}. "
         "Treat the user's version as what they want and continue from there."
     )
-    return {"messages": [edited_message], "edit_note": edit_note}
+    return {"messages": [edited_message], "edit_note": edit_note, "rejections": {}}
+
+
+def skip_rejected(
+    request: ToolCallRequest, execute: Callable[[ToolCallRequest], ToolMessage | Command]
+) -> ToolMessage | Command:
+    # Every tool call needs a result, or the provider refuses the conversation.
+    # A rejected call therefore gets the rejection text as its result, and the tool itself does not run.
+    tool_call = request.tool_call
+    rejection = request.state.get("rejections", {}).get(tool_call["id"])
+    if rejection:
+        return ToolMessage(rejection, name=tool_call["name"], tool_call_id=tool_call["id"])
+    return execute(request)
 
 
 def build_graph(llm: BaseChatModel, checkpointer: BaseCheckpointSaver) -> CompiledStateGraph:
@@ -52,14 +69,15 @@ def build_graph(llm: BaseChatModel, checkpointer: BaseCheckpointSaver) -> Compil
 
     def call_llm(state: AgentState) -> dict:
         # The note is added here, after the tool result: providers reject a message between a tool call and its result.
-        note = [HumanMessage(state["edit_note"])] if state.get("edit_note") else []
+        # The marker tells the note apart from the user's own messages. It is not sent to the provider.
+        note = [HumanMessage(state["edit_note"], additional_kwargs={"note": True})] if state.get("edit_note") else []
         response = llm_with_tools.invoke(state["messages"] + note)
         return {"messages": [*note, response], "edit_note": ""}
 
     builder = StateGraph(AgentState)
     builder.add_node("llm", call_llm)
     builder.add_node("approval", ask_approval)
-    builder.add_node("tools", ToolNode(TOOLS))
+    builder.add_node("tools", ToolNode(TOOLS, wrap_tool_call=skip_rejected))
     builder.add_edge(START, "llm")
     builder.add_conditional_edges("llm", route_after_llm)
     builder.add_edge("approval", "tools")
@@ -79,9 +97,7 @@ def print_steps(graph: CompiledStateGraph, graph_input: dict | Command, config: 
             if node == "__interrupt__":
                 return update[0].value
             for message in (update or {}).get("messages", []):
-                # Nodes never emit the user's own message (it is the graph input),
-                # so a human message here is always the edit note.
-                label = "note" if message.type == "human" else node
+                label = "note" if message.additional_kwargs.get("note") else node
                 print(f"[{label}] {message.text or message.tool_calls}")
     return None
 
@@ -89,9 +105,11 @@ def print_steps(graph: CompiledStateGraph, graph_input: dict | Command, config: 
 def ask_human(request: dict) -> dict:
     tool_call = request["tool_call"]
     print(f"Approval needed for {tool_call['name']} with arguments {json.dumps(tool_call['args'])}")
-    answer = input("Press Enter to approve, or type new arguments as JSON: ").strip()
+    answer = input("Press Enter to approve, type new arguments as JSON, or type 'reject' and a reason: ").strip()
     if not answer:
         return {"action": "approve"}
+    if answer.lower().startswith("reject"):
+        return {"action": "reject", "reason": answer[len("reject"):].strip()}
     return {"action": "edit", "args": json.loads(answer)}
 
 
