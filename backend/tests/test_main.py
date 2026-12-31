@@ -2,123 +2,120 @@ import pytest
 from fastapi import HTTPException
 from langchain_core.messages import AIMessage
 from langgraph.checkpoint.memory import InMemorySaver
+from pydantic import ValidationError
 
-from app import main
+from app import agent, main
 from app.agent import build_graph
 from tests.test_agent import SECOND_TOOL_CALL, TOOL_CALL, FakeLLM
+
+REQUEST = main.ResearchRequest(organization="Acme", sector="Retail")
+
+
+def use_fake_llm(monkeypatch, responses: list[AIMessage]) -> None:
+    graph = build_graph(FakeLLM(responses=responses), InMemorySaver())
+    monkeypatch.setattr(main, "get_graph", lambda: graph)
 
 
 # The route functions are called directly, so these tests need no HTTP client.
 @pytest.fixture
 def conversation_id(monkeypatch, tmp_path) -> str:
-    responses = [AIMessage("", tool_calls=[TOOL_CALL]), AIMessage("Done."), AIMessage("Second answer.")]
-    graph = build_graph(FakeLLM(responses=responses), InMemorySaver())
-    monkeypatch.setattr(main, "get_graph", lambda: graph)
+    use_fake_llm(monkeypatch, [AIMessage("", tool_calls=[TOOL_CALL]), AIMessage("Profile.")])
     monkeypatch.setattr(main, "database_path", lambda: str(tmp_path / "test.sqlite"))
-    return main.start_conversation(main.MessageRequest(message="hi"))["conversation_id"]
+    return main.start_conversation(REQUEST)["conversation_id"]
+
+
+# The approval step is switched off in the application. The tests that take this fixture switch it on.
+@pytest.fixture
+def review_tool_calls(monkeypatch) -> None:
+    monkeypatch.setattr(agent, "REVIEW_TOOL_CALLS", True)
 
 
 def stream_events(conversation_id: str) -> list[dict]:
     return list(main.stream_conversation(conversation_id, main.take_pending_input(conversation_id)))
 
 
-def test_stream_stops_at_the_approval_request(conversation_id):
+def nodes(events: list[dict]) -> list[str]:
+    return [event.get("node", event["type"]) for event in events]
+
+
+def test_stream_shows_the_search_and_ends_with_the_profile(conversation_id):
     events = stream_events(conversation_id)
 
-    assert [event["type"] for event in events] == ["step", "interrupt"]
+    assert nodes(events) == ["intake", "research", "tools", "research", "done"]
+    assert "https://example.com/cats" in events[2]["messages"][0]["text"]
+    assert [event["profile"] for event in events[:4]] == ["", "", "", "Profile."]
+
+
+def test_get_conversation_returns_the_form_fields_the_messages_and_the_profile(conversation_id):
+    stream_events(conversation_id)
+
+    stored = main.get_conversation(conversation_id)
+
+    assert (stored["organization"], stored["sector"], stored["profile"]) == ("Acme", "Retail", "Profile.")
+    assert [message["role"] for message in stored["messages"]] == ["human", "ai", "tool", "ai"]
+    assert stored["pending_tool_call"] is None
+    assert stored["finished"] is True
+
+
+def test_a_request_without_an_organization_or_with_an_unknown_language_is_refused():
+    with pytest.raises(ValidationError):
+        main.ResearchRequest(organization="   ", sector="Retail")
+    with pytest.raises(ValidationError):
+        main.ResearchRequest(organization="Acme", sector="Retail", language="French")
+
+
+def test_started_conversations_are_listed_newest_first_with_the_organization_as_title(conversation_id):
+    main.start_conversation(main.ResearchRequest(organization="Second\norganization " + "x" * 100, sector="Retail"))
+
+    titles = [conversation["title"] for conversation in main.list_conversations()]
+
+    assert titles == ["Second organization " + "x" * 40, "Acme"]
+    assert main.list_conversations()[1]["conversation_id"] == conversation_id
+
+
+def test_stream_stops_at_the_approval_request(conversation_id, review_tool_calls):
+    events = stream_events(conversation_id)
+
+    assert nodes(events) == ["intake", "research", "interrupt"]
     assert events[-1]["tool_call"]["args"] == {"query": "cats"}
+    stored = main.get_conversation(conversation_id)
+    assert stored["pending_tool_call"]["args"] == {"query": "cats"}
+    assert stored["finished"] is False
 
 
-def test_resume_with_edit_streams_the_rest_of_the_answer(conversation_id):
+def test_resume_with_edit_streams_the_rest_and_marks_the_edit_note(conversation_id, review_tool_calls):
     stream_events(conversation_id)
 
     main.resume_conversation(conversation_id, main.Edit(action="edit", args={"query": "dogs"}))
     events = stream_events(conversation_id)
 
-    assert [event.get("node", event["type"]) for event in events] == ["approval", "tools", "llm", "done"]
-    assert events[1]["messages"][0]["text"] == "Dummy result for 'dogs'"
+    assert nodes(events) == ["approval", "tools", "research", "done"]
+    assert "https://example.com/dogs" in events[1]["messages"][0]["text"]
     assert [message["role"] for message in events[2]["messages"]] == ["note", "ai"]
+    stored_roles = [message["role"] for message in main.get_conversation(conversation_id)["messages"]]
+    assert stored_roles == ["human", "ai", "tool", "note", "ai"]
 
 
-def test_resume_with_reject_returns_the_rejection_instead_of_running_the_tool(conversation_id):
+def test_resume_with_reject_returns_the_rejection_instead_of_running_the_tool(conversation_id, review_tool_calls):
     stream_events(conversation_id)
 
     main.resume_conversation(conversation_id, main.Reject(action="reject", reason="not needed"))
     events = stream_events(conversation_id)
 
-    assert [event.get("node", event["type"]) for event in events] == ["approval", "tools", "llm", "done"]
+    assert nodes(events) == ["approval", "tools", "research", "done"]
     assert events[1]["messages"][0]["text"] == "The user rejected this tool call. Reason: not needed"
 
 
-def test_stream_asks_for_each_tool_call_of_one_turn(monkeypatch, conversation_id):
-    responses = [AIMessage("", tool_calls=[TOOL_CALL, SECOND_TOOL_CALL]), AIMessage("Done.")]
-    graph = build_graph(FakeLLM(responses=responses), InMemorySaver())
-    monkeypatch.setattr(main, "get_graph", lambda: graph)
+def test_stream_asks_for_each_tool_call_of_one_turn(monkeypatch, conversation_id, review_tool_calls):
+    use_fake_llm(monkeypatch, [AIMessage("", tool_calls=[TOOL_CALL, SECOND_TOOL_CALL]), AIMessage("Done.")])
     stream_events(conversation_id)
 
     main.resume_conversation(conversation_id, main.Approve(action="approve"))
     events = stream_events(conversation_id)
 
-    assert [event["type"] for event in events] == ["interrupt"]
+    assert nodes(events) == ["interrupt"]
     assert events[0]["tool_call"]["args"] == {"query": "dogs"}
     assert main.get_conversation(conversation_id)["pending_tool_call"]["id"] == "call_2"
-
-
-def test_follow_up_question_is_answered_in_the_same_conversation(conversation_id):
-    stream_events(conversation_id)
-    main.resume_conversation(conversation_id, main.Approve(action="approve"))
-    stream_events(conversation_id)
-
-    main.add_message(conversation_id, main.MessageRequest(message="and again"))
-    events = stream_events(conversation_id)
-
-    assert [event["type"] for event in events] == ["step", "done"]
-    assert events[0]["messages"][0]["text"] == "Second answer."
-
-
-def test_follow_up_question_is_refused_while_the_conversation_is_paused(conversation_id):
-    stream_events(conversation_id)
-
-    with pytest.raises(HTTPException) as error:
-        main.add_message(conversation_id, main.MessageRequest(message="and again"))
-    assert error.value.status_code == 409
-
-
-def test_follow_up_question_is_refused_for_an_unknown_conversation(conversation_id):
-    with pytest.raises(HTTPException) as error:
-        main.add_message("no-such-conversation", main.MessageRequest(message="hi"))
-    assert error.value.status_code == 404
-
-
-def test_started_conversations_are_listed_newest_first_with_a_one_line_title(conversation_id):
-    main.start_conversation(main.MessageRequest(message="second\nquestion " + "x" * 100))
-
-    titles = [conversation["title"] for conversation in main.list_conversations()]
-
-    assert titles == ["second question " + "x" * 44, "hi"]
-    assert main.list_conversations()[1]["conversation_id"] == conversation_id
-
-
-def test_get_conversation_returns_the_messages_and_the_pending_tool_call(conversation_id):
-    stream_events(conversation_id)
-
-    stored = main.get_conversation(conversation_id)
-
-    assert [message["role"] for message in stored["messages"]] == ["human", "ai"]
-    assert stored["pending_tool_call"]["args"] == {"query": "cats"}
-    assert stored["finished"] is False
-
-
-def test_get_conversation_tells_the_edit_note_apart_from_the_user_messages(conversation_id):
-    stream_events(conversation_id)
-    main.resume_conversation(conversation_id, main.Edit(action="edit", args={"query": "dogs"}))
-    stream_events(conversation_id)
-
-    stored = main.get_conversation(conversation_id)
-
-    assert [message["role"] for message in stored["messages"]] == ["human", "ai", "tool", "note", "ai"]
-    assert stored["pending_tool_call"] is None
-    assert stored["finished"] is True
 
 
 def test_get_conversation_is_refused_for_an_unknown_conversation(conversation_id):
@@ -136,6 +133,8 @@ def test_stream_is_rejected_when_nothing_is_pending(conversation_id):
 
 
 def test_resume_is_rejected_when_the_conversation_is_not_paused(conversation_id):
+    stream_events(conversation_id)
+
     with pytest.raises(HTTPException) as error:
         main.resume_conversation(conversation_id, main.Approve(action="approve"))
     assert error.value.status_code == 404

@@ -1,25 +1,33 @@
 from langchain_core.language_models.fake_chat_models import FakeMessagesListChatModel
-from langchain_core.messages import AIMessage, HumanMessage
+from langchain_core.messages import AIMessage
 from langgraph.checkpoint.memory import InMemorySaver
 from langgraph.graph.state import CompiledStateGraph
-from langgraph.types import Command
+from pydantic import Field
 
-from app.agent import build_graph
+from app.agent import MAX_SEARCH_STEPS, build_graph
 
 CONFIG = {"configurable": {"thread_id": "test-run"}}
-TOOL_CALL = {"name": "dummy_lookup", "args": {"query": "cats"}, "id": "call_1"}
-SECOND_TOOL_CALL = {"name": "dummy_lookup", "args": {"query": "dogs"}, "id": "call_2"}
+RESEARCH_INPUT = {"organization": "Acme", "sector": "Retail", "notes": "", "language": "English"}
+TOOL_CALL = {"name": "search_web", "args": {"query": "cats"}, "id": "call_1"}
+SECOND_TOOL_CALL = {"name": "search_web", "args": {"query": "dogs"}, "id": "call_2"}
 
 
 class FakeLLM(FakeMessagesListChatModel):
+    # Every list of messages the graph sent to the model, in order.
+    received: list = Field(default_factory=list)
+
     # The fake model has no tool support. The canned responses already contain the tool calls.
     def bind_tools(self, tools, **kwargs):
         return self
 
+    def _generate(self, messages, *args, **kwargs):
+        self.received.append(messages)
+        return super()._generate(messages, *args, **kwargs)
 
-def start_run(responses: list[AIMessage]) -> CompiledStateGraph:
+
+def start_run(responses: list[AIMessage], graph_input: dict = RESEARCH_INPUT) -> CompiledStateGraph:
     graph = build_graph(FakeLLM(responses=responses), InMemorySaver())
-    graph.invoke({"messages": [HumanMessage("hi")]}, CONFIG)
+    graph.invoke(graph_input, CONFIG)
     return graph
 
 
@@ -27,135 +35,62 @@ def message_types(graph: CompiledStateGraph) -> list[str]:
     return [message.type for message in graph.get_state(CONFIG).values["messages"]]
 
 
-def test_answers_directly_when_no_tool_is_called():
-    graph = start_run([AIMessage("Hello!")])
+def test_intake_turns_the_form_into_the_research_request():
+    graph = start_run([AIMessage("Profile.")], {**RESEARCH_INPUT, "notes": "They sell online."})
+
+    request = graph.get_state(CONFIG).values["messages"][0].content
+    assert "Organization: Acme" in request
+    assert "Sector: Retail" in request
+    assert "Notes from the consultant: They sell online." in request
+
+
+def test_the_answer_without_a_tool_call_is_the_profile():
+    graph = start_run([AIMessage("Profile.")])
 
     state = graph.get_state(CONFIG)
     assert state.next == ()
     assert message_types(graph) == ["human", "ai"]
-    assert state.values["messages"][-1].content == "Hello!"
+    assert state.values["profile"] == "Profile."
 
 
-def test_pauses_for_approval_before_running_the_tool():
-    graph = start_run([AIMessage("", tool_calls=[TOOL_CALL]), AIMessage("Done.")])
+def test_a_search_runs_without_approval_and_its_results_reach_the_llm():
+    graph = start_run([AIMessage("", tool_calls=[TOOL_CALL]), AIMessage("Profile.")])
 
     state = graph.get_state(CONFIG)
-    assert state.next == ("approval",)
-    assert state.interrupts[0].value["tool_call"]["args"] == {"query": "cats"}
+    assert message_types(graph) == ["human", "ai", "tool", "ai"]
+    assert '"link": "https://example.com/cats"' in state.values["messages"][2].content
+    assert state.values["profile"] == "Profile."
+
+
+def test_every_search_of_one_turn_runs():
+    graph = start_run([AIMessage("", tool_calls=[TOOL_CALL, SECOND_TOOL_CALL]), AIMessage("Profile.")])
+
+    assert message_types(graph) == ["human", "ai", "tool", "tool", "ai"]
+
+
+def test_the_system_prompt_names_the_language_and_is_not_stored():
+    llm = FakeLLM(responses=[AIMessage("Profile.")])
+    graph = build_graph(llm, InMemorySaver())
+
+    graph.invoke({**RESEARCH_INPUT, "language": "Arabic"}, CONFIG)
+
+    system_message = llm.received[0][0]
+    assert system_message.type == "system"
+    assert "Write the profile in Arabic." in system_message.content
     assert message_types(graph) == ["human", "ai"]
 
 
-def test_approve_runs_the_tool_with_the_original_arguments():
-    graph = start_run([AIMessage("", tool_calls=[TOOL_CALL]), AIMessage("Done.")])
+def test_the_step_limit_ends_the_search():
+    # The model would search forever: every answer but the last one asks for another search.
+    searches = [AIMessage("", tool_calls=[{**TOOL_CALL, "id": f"call_{n}"}]) for n in range(MAX_SEARCH_STEPS)]
+    llm = FakeLLM(responses=[*searches, AIMessage("Profile.")])
+    graph = build_graph(llm, InMemorySaver())
 
-    graph.invoke(Command(resume={"action": "approve"}), CONFIG)
-
-    messages = graph.get_state(CONFIG).values["messages"]
-    assert message_types(graph) == ["human", "ai", "tool", "ai"]
-    assert messages[2].content == "Dummy result for 'cats'"
-    assert messages[-1].content == "Done."
-
-
-def test_edit_runs_the_tool_with_the_edited_arguments():
-    graph = start_run([AIMessage("", tool_calls=[TOOL_CALL]), AIMessage("Done.")])
-
-    graph.invoke(Command(resume={"action": "edit", "args": {"query": "dogs"}}), CONFIG)
-
-    messages = graph.get_state(CONFIG).values["messages"]
-    assert message_types(graph) == ["human", "ai", "tool", "human", "ai"]
-    assert messages[1].tool_calls[0]["args"] == {"query": "dogs"}
-    assert messages[2].content == "Dummy result for 'dogs'"
-
-
-def test_edit_adds_a_note_for_the_llm_after_the_tool_result():
-    graph = start_run([AIMessage("", tool_calls=[TOOL_CALL]), AIMessage("Done.")])
-
-    graph.invoke(Command(resume={"action": "edit", "args": {"query": "dogs"}}), CONFIG)
+    graph.invoke(RESEARCH_INPUT, CONFIG)
 
     state = graph.get_state(CONFIG).values
-    note = state["messages"][3].content
-    assert 'from {"query": "cats"} to {"query": "dogs"}' in note
-    assert state["edit_note"] == ""
-
-
-def test_reject_skips_the_tool_and_gives_the_llm_the_reason():
-    graph = start_run([AIMessage("", tool_calls=[TOOL_CALL]), AIMessage("Done.")])
-
-    graph.invoke(Command(resume={"action": "reject", "reason": "wrong animal"}), CONFIG)
-
-    messages = graph.get_state(CONFIG).values["messages"]
-    assert message_types(graph) == ["human", "ai", "tool", "ai"]
-    assert messages[2].content == "The user rejected this tool call. Reason: wrong animal"
-
-
-def test_a_rejection_does_not_carry_over_to_the_next_tool_call():
-    # The second request reuses the id of the rejected one, which some providers do.
-    first_request = AIMessage("", tool_calls=[TOOL_CALL])
-    second_request = AIMessage("", tool_calls=[TOOL_CALL])
-    graph = start_run([first_request, second_request, AIMessage("Done.")])
-
-    graph.invoke(Command(resume={"action": "reject", "reason": ""}), CONFIG)
-    graph.invoke(Command(resume={"action": "approve"}), CONFIG)
-
-    messages = graph.get_state(CONFIG).values["messages"]
-    assert messages[2].content == "The user rejected this tool call."
-    assert messages[4].content == "Dummy result for 'cats'"
-
-
-def test_a_second_question_on_the_same_run_continues_the_conversation():
-    graph = start_run([AIMessage("Hello!"), AIMessage("Hello again!")])
-
-    graph.invoke({"messages": [HumanMessage("and again")]}, CONFIG)
-
-    assert message_types(graph) == ["human", "ai", "human", "ai"]
-
-
-def test_every_tool_call_of_one_turn_is_reviewed():
-    graph = start_run([AIMessage("", tool_calls=[TOOL_CALL, SECOND_TOOL_CALL]), AIMessage("Done.")])
-    assert graph.get_state(CONFIG).interrupts[0].value["tool_call"]["id"] == "call_1"
-
-    graph.invoke(Command(resume={"action": "approve"}), CONFIG)
-    assert graph.get_state(CONFIG).interrupts[0].value["tool_call"]["id"] == "call_2"
-    assert message_types(graph) == ["human", "ai"]
-
-    graph.invoke(Command(resume={"action": "reject", "reason": "no dogs"}), CONFIG)
-
-    messages = graph.get_state(CONFIG).values["messages"]
-    assert message_types(graph) == ["human", "ai", "tool", "tool", "ai"]
-    assert messages[2].content == "Dummy result for 'cats'"
-    assert messages[3].content == "The user rejected this tool call. Reason: no dogs"
-
-
-def test_editing_the_second_tool_call_leaves_the_first_one_unchanged():
-    graph = start_run([AIMessage("", tool_calls=[TOOL_CALL, SECOND_TOOL_CALL]), AIMessage("Done.")])
-
-    graph.invoke(Command(resume={"action": "approve"}), CONFIG)
-    graph.invoke(Command(resume={"action": "edit", "args": {"query": "birds"}}), CONFIG)
-
-    messages = graph.get_state(CONFIG).values["messages"]
-    assert [call["args"]["query"] for call in messages[1].tool_calls] == ["cats", "birds"]
-    assert [message.content for message in messages[2:4]] == ["Dummy result for 'cats'", "Dummy result for 'birds'"]
-    assert 'from {"query": "dogs"} to {"query": "birds"}' in messages[4].content
-
-
-def test_edit_with_unchanged_arguments_counts_as_approve():
-    graph = start_run([AIMessage("", tool_calls=[TOOL_CALL]), AIMessage("Done.")])
-
-    graph.invoke(Command(resume={"action": "edit", "args": {"query": "cats"}}), CONFIG)
-
-    assert message_types(graph) == ["human", "ai", "tool", "ai"]
-
-
-def test_edit_drops_the_stale_copy_of_the_tool_call_from_the_content():
-    # Some providers (OpenAI Responses format) repeat the tool call inside the message content.
-    content = [
-        {"type": "text", "text": "Let me check."},
-        {"type": "function_call", "name": "dummy_lookup", "arguments": '{"query": "cats"}', "call_id": "call_1"},
-    ]
-    graph = start_run([AIMessage(content, tool_calls=[TOOL_CALL]), AIMessage("Done.")])
-
-    graph.invoke(Command(resume={"action": "edit", "args": {"query": "dogs"}}), CONFIG)
-
-    edited_message = graph.get_state(CONFIG).values["messages"][1]
-    assert edited_message.content == "Let me check."
-    assert edited_message.tool_calls[0]["args"] == {"query": "dogs"}
+    assert message_types(graph).count("tool") == MAX_SEARCH_STEPS
+    assert state["step_count"] == MAX_SEARCH_STEPS + 1
+    assert state["profile"] == "Profile."
+    assert "search limit" not in llm.received[-2][0].content
+    assert "You have reached the search limit." in llm.received[-1][0].content
