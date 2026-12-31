@@ -16,6 +16,7 @@ function parseArguments(text: string): Record<string, unknown> | null {
 export default function Approval({ toolCall, onDecide }: Props) {
   const [argumentsText, setArgumentsText] = useState(JSON.stringify(toolCall.args, null, 2))
   const [error, setError] = useState('')
+  const [reason, setReason] = useState('')
 
   function sendEdit() {
     const args = parseArguments(argumentsText)
@@ -27,7 +28,7 @@ export default function Approval({ toolCall, onDecide }: Props) {
     <section className="approval">
       <h2>Approval needed</h2>
       <p>
-        The agent wants to call <code>{toolCall.name}</code>. Approve it, or change the arguments first.
+        The agent wants to call <code>{toolCall.name}</code>. Approve it, change the arguments first, or reject it.
       </p>
       <label htmlFor="arguments">Arguments (JSON)</label>
       <textarea
@@ -42,12 +43,17 @@ export default function Approval({ toolCall, onDecide }: Props) {
           {error}
         </p>
       )}
+      <label htmlFor="reason">Reason, if you reject (optional)</label>
+      <input id="reason" value={reason} onChange={(event) => setReason(event.target.value)} autoComplete="off" />
       <div className="actions">
         <button type="button" onClick={() => onDecide({ action: 'approve' })}>
           Approve
         </button>
         <button type="button" className="secondary" onClick={sendEdit}>
           Run with edits
+        </button>
+        <button type="button" className="danger" onClick={() => onDecide({ action: 'reject', reason: reason.trim() })}>
+          Reject
         </button>
       </div>
     </section>

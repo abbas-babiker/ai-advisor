@@ -32,7 +32,8 @@ input {
 }
 
 input,
-button {
+button,
+textarea {
   font: inherit;
   padding: 8px 12px;
   border: 1px solid #8c959f;
@@ -115,14 +116,16 @@ ol {
   border-color: #bf8700;
 }
 
-textarea {
+textarea,
+.approval input {
   display: block;
   box-sizing: border-box;
   width: 100%;
+  margin-bottom: 8px;
+}
+
+textarea {
   font: 0.875rem ui-monospace, monospace;
-  padding: 8px 12px;
-  border: 1px solid #8c959f;
-  border-radius: 6px;
 }
 
 .actions {
@@ -134,6 +137,15 @@ textarea {
 button.secondary {
   background: white;
   color: #0969da;
+}
+
+button.secondary:disabled {
+  color: #8c959f;
+}
+
+button.danger {
+  background: #cf222e;
+  border-color: #cf222e;
 }
 
 .error {

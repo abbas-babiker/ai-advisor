@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { resumeRun, startRun, streamRun } from './api.ts'
+import { resumeRun, sendMessage, startRun, streamRun } from './api.ts'
 import type { AgentMessage, Decision, RunEvent, ToolCall } from './api.ts'
 import Approval from './Approval.tsx'
 
@@ -10,12 +10,17 @@ function formatToolCall(toolCall: ToolCall): string {
   return `${toolCall.name}(${JSON.stringify(toolCall.args)})`
 }
 
-function describeMessage(node: string, message: AgentMessage): string {
-  if (node === 'approval') return `changed by you to ${message.tool_calls.map(formatToolCall).join(', ')}`
+function describeMessage(message: AgentMessage): string {
   if (message.role === 'note') return 'told the LLM that the tool call was edited'
   if (message.role === 'tool') return `returned: ${message.text}`
   if (message.tool_calls.length > 0) return `asked for ${message.tool_calls.map(formatToolCall).join(', ')}`
   return 'answered'
+}
+
+function describeDecision(decision: Decision): string {
+  if (decision.action === 'approve') return 'approved by you'
+  if (decision.action === 'edit') return `changed by you to ${JSON.stringify(decision.args)}`
+  return decision.reason ? `rejected by you: ${decision.reason}` : 'rejected by you'
 }
 
 export default function App() {
@@ -23,6 +28,7 @@ export default function App() {
   const [conversation, setConversation] = useState<ChatMessage[]>([])
   const [steps, setSteps] = useState<Step[]>([])
   const [running, setRunning] = useState(false)
+  // The run that holds the current conversation. Empty until the first question is sent.
   const [runId, setRunId] = useState('')
   // The tool call waiting for a decision. While it is set, the run is paused.
   const [pendingCall, setPendingCall] = useState<ToolCall | null>(null)
@@ -33,8 +39,9 @@ export default function App() {
 
   function handleEvent(event: RunEvent) {
     if (event.type === 'step') {
-      if (event.messages.length === 0) addStep(event.node, event.node === 'approval' ? 'approved by you' : 'done')
-      event.messages.forEach((message) => addStep(event.node, describeMessage(event.node, message)))
+      // The decision was already added to the timeline when the button was clicked.
+      if (event.node === 'approval') return
+      event.messages.forEach((message) => addStep(event.node, describeMessage(message)))
       const spoken = event.messages.filter((message) => message.role !== 'tool' && message.text)
       setConversation((current) => [...current, ...spoken.map(({ role, text }) => ({ role, text }) as ChatMessage)])
     } else if (event.type === 'interrupt') {
@@ -44,6 +51,8 @@ export default function App() {
     } else {
       addStep('run', event.type === 'done' ? 'finished' : `failed: ${event.message}`)
       setRunning(false)
+      // A failed run cannot take another question, so the next one starts a new conversation.
+      if (event.type === 'error') setRunId('')
     }
   }
 
@@ -52,22 +61,25 @@ export default function App() {
   }
 
   async function submit(message: string) {
-    // Each question is a new run: the agent does not remember earlier ones, so the page starts fresh too.
+    const userMessage: ChatMessage = { role: 'user', text: message }
     setInput('')
-    setConversation([{ role: 'user', text: message }])
-    setSteps([])
-    setPendingCall(null)
     setRunning(true)
+    // With a run id this is a follow-up: it goes to the same run, so the agent still has the earlier messages.
+    // Without one, a new conversation starts and the page is cleared.
+    setConversation((current) => (runId ? [...current, userMessage] : [userMessage]))
+    setSteps((current) => (runId ? [...current, { node: 'user', detail: 'asked a follow-up question' }] : []))
     try {
-      const newRunId = await startRun(message)
-      setRunId(newRunId)
-      streamRun(newRunId, handleEvent)
+      if (runId) await sendMessage(runId, message)
+      const currentRunId = runId || (await startRun(message))
+      setRunId(currentRunId)
+      streamRun(currentRunId, handleEvent)
     } catch (error) {
       reportFailure(error)
     }
   }
 
   async function decide(decision: Decision) {
+    addStep('approval', describeDecision(decision))
     setPendingCall(null)
     setRunning(true)
     try {
@@ -78,6 +90,15 @@ export default function App() {
     }
   }
 
+  function startNewConversation() {
+    setRunId('')
+    setConversation([])
+    setSteps([])
+    setPendingCall(null)
+  }
+
+  // While a tool call waits for a decision, the run cannot take a new question.
+  const canSend = !running && !pendingCall && input.trim() !== ''
   const statusText = pendingCall ? 'Paused: waiting for approval' : running ? 'The agent is working…' : 'Ready'
 
   return (
@@ -86,12 +107,20 @@ export default function App() {
       <form
         onSubmit={(event) => {
           event.preventDefault()
-          if (input.trim()) submit(input.trim())
+          if (canSend) submit(input.trim())
         }}
       >
         <label htmlFor="question">Ask the agent</label>
         <input id="question" value={input} onChange={(event) => setInput(event.target.value)} autoComplete="off" />
-        <button disabled={running || !input.trim()}>Send</button>
+        <button disabled={!canSend}>Send</button>
+        <button
+          type="button"
+          className="secondary"
+          disabled={running || conversation.length === 0}
+          onClick={startNewConversation}
+        >
+          New conversation
+        </button>
       </form>
       <p className="status" role="status">
         {statusText}

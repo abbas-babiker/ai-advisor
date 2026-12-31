@@ -8,7 +8,10 @@ export type RunEvent =
   | { type: 'done' }
   | { type: 'error'; message: string }
 
-export type Decision = { action: 'approve' } | { action: 'edit'; args: Record<string, unknown> }
+export type Decision =
+  | { action: 'approve' }
+  | { action: 'edit'; args: Record<string, unknown> }
+  | { action: 'reject'; reason: string }
 
 async function postJson(path: string, body: unknown): Promise<{ run_id: string }> {
   const response = await fetch(path, {
@@ -22,6 +25,11 @@ async function postJson(path: string, body: unknown): Promise<{ run_id: string }
 
 export async function startRun(message: string): Promise<string> {
   return (await postJson('/runs', { message })).run_id
+}
+
+// Adds a follow-up question to an existing run, so the agent keeps the earlier messages.
+export async function sendMessage(runId: string, message: string): Promise<void> {
+  await postJson(`/runs/${runId}/messages`, { message })
 }
 
 // After this call the run is ready to continue: open the stream again to see the rest.
