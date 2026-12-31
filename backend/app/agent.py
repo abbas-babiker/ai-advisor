@@ -1,40 +1,106 @@
+import json
+import sqlite3
 import sys
+import uuid
+from typing import Literal
 
 from langchain_core.language_models import BaseChatModel
-from langchain_core.messages import HumanMessage
-from langgraph.graph import START, StateGraph
+from langchain_core.messages import AIMessage, HumanMessage
+from langgraph.checkpoint.base import BaseCheckpointSaver
+from langgraph.checkpoint.sqlite import SqliteSaver
+from langgraph.graph import END, START, StateGraph
 from langgraph.graph.state import CompiledStateGraph
-from langgraph.prebuilt import ToolNode, tools_condition
+from langgraph.prebuilt import ToolNode
+from langgraph.types import Command, interrupt
 
+from app.config import Settings
 from app.llm import get_llm
 from app.state import AgentState
 from app.tools import TOOLS
 
 
-def build_graph(llm: BaseChatModel) -> CompiledStateGraph:
+def route_after_llm(state: AgentState) -> Literal["approval", "__end__"]:
+    return "approval" if state["messages"][-1].tool_calls else END
+
+
+def ask_approval(state: AgentState) -> dict:
+    ai_message = state["messages"][-1]
+    # shortcut: only the first tool call is shown and editable, upgrade when the LLM may call several tools at once
+    tool_call = ai_message.tool_calls[0]
+    # interrupt() pauses the run here. On resume this node runs again and interrupt() returns the decision.
+    decision = interrupt({"tool_call": tool_call})
+    if decision["action"] == "approve" or decision["args"] == tool_call["args"]:
+        return {}
+    edited_call = {**tool_call, "args": decision["args"]}
+    # Same id as the original message, so add_messages replaces it instead of appending.
+    edited_message = AIMessage(
+        content=ai_message.text,
+        tool_calls=[edited_call, *ai_message.tool_calls[1:]],
+        id=ai_message.id,
+    )
+    edit_note = (
+        "Automated note from the approval step: "
+        f"the user reviewed your call to {tool_call['name']} and changed the arguments "
+        f"from {json.dumps(tool_call['args'])} to {json.dumps(decision['args'])}. "
+        "Treat the user's version as what they want and continue from there."
+    )
+    return {"messages": [edited_message], "edit_note": edit_note}
+
+
+def build_graph(llm: BaseChatModel, checkpointer: BaseCheckpointSaver) -> CompiledStateGraph:
     llm_with_tools = llm.bind_tools(TOOLS)
 
     def call_llm(state: AgentState) -> dict:
-        return {"messages": [llm_with_tools.invoke(state["messages"])]}
+        # The note is added here, after the tool result: providers reject a message between a tool call and its result.
+        note = [HumanMessage(state["edit_note"])] if state.get("edit_note") else []
+        response = llm_with_tools.invoke(state["messages"] + note)
+        return {"messages": [*note, response], "edit_note": ""}
 
     builder = StateGraph(AgentState)
     builder.add_node("llm", call_llm)
+    builder.add_node("approval", ask_approval)
     builder.add_node("tools", ToolNode(TOOLS))
     builder.add_edge(START, "llm")
-    builder.add_conditional_edges("llm", tools_condition)
+    builder.add_conditional_edges("llm", route_after_llm)
+    builder.add_edge("approval", "tools")
     builder.add_edge("tools", "llm")
-    return builder.compile()
+    return builder.compile(checkpointer=checkpointer)
+
+
+def open_checkpointer() -> SqliteSaver:
+    connection = sqlite3.connect(Settings().checkpoint_db, check_same_thread=False)
+    return SqliteSaver(connection)
+
+
+def print_steps(graph: CompiledStateGraph, graph_input: dict | Command, config: dict) -> dict | None:
+    """Run until the graph finishes or pauses. Return the approval request if it paused."""
+    for chunk in graph.stream(graph_input, config, stream_mode="updates", version="v2"):
+        for node, update in chunk["data"].items():
+            if node == "__interrupt__":
+                return update[0].value
+            for message in (update or {}).get("messages", []):
+                label = "note" if message.type == "human" else node
+                print(f"[{label}] {message.text or message.tool_calls}")
+    return None
+
+
+def ask_human(request: dict) -> dict:
+    tool_call = request["tool_call"]
+    print(f"Approval needed for {tool_call['name']} with arguments {json.dumps(tool_call['args'])}")
+    answer = input("Press Enter to approve, or type new arguments as JSON: ").strip()
+    if not answer:
+        return {"action": "approve"}
+    return {"action": "edit", "args": json.loads(answer)}
 
 
 def main() -> None:
     if len(sys.argv) < 2:
         sys.exit('Usage: uv run python -m app.agent "your question"')
-    graph = build_graph(get_llm())
-    question = " ".join(sys.argv[1:])
-    for chunk in graph.stream({"messages": [HumanMessage(question)]}, stream_mode="updates"):
-        for node, update in chunk.items():
-            for message in update["messages"]:
-                print(f"[{node}] {message.content or message.tool_calls}")
+    graph = build_graph(get_llm(), open_checkpointer())
+    config = {"configurable": {"thread_id": str(uuid.uuid4())}}
+    graph_input = {"messages": [HumanMessage(" ".join(sys.argv[1:]))]}
+    while (request := print_steps(graph, graph_input, config)) is not None:
+        graph_input = Command(resume=ask_human(request))
 
 
 if __name__ == "__main__":
