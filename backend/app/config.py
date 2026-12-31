@@ -11,3 +11,4 @@ class Settings(BaseSettings):
     llm_base_url: str
     llm_api_key: str
     llm_model: str
+    checkpoint_db: str = "checkpoints.sqlite"
