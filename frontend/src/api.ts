@@ -1,15 +1,33 @@
 export type ToolCall = { name: string; args: Record<string, unknown>; id: string }
 
-// "human" is one of the user's own questions. It only appears when a stored conversation is loaded.
+// "human" is the research request that the backend builds from the form.
 export type AgentMessage = { role: 'human' | 'ai' | 'tool' | 'note'; text: string; tool_calls: ToolCall[] }
 
-export type ConversationSummary = { conversation_id: string; title: string; created_at: string }
+export type ResearchRequest = { organization: string; sector: string; notes: string; language: 'English' | 'Arabic' }
+
+// "ready": the profile is written. "waiting": paused for an approval. "unfinished": still running, or it failed.
+export type ConversationSummary = {
+  conversation_id: string
+  title: string
+  created_at: string
+  sector: string
+  status: 'ready' | 'waiting' | 'unfinished'
+  searches: number
+}
 
 // A stored conversation. "finished" is false while it is paused, and when it stopped half-way.
-export type StoredConversation = { messages: AgentMessage[]; pending_tool_call: ToolCall | null; finished: boolean }
+export type StoredConversation = {
+  organization: string
+  sector: string
+  profile: string
+  messages: AgentMessage[]
+  pending_tool_call: ToolCall | null
+  finished: boolean
+}
 
+// "profile" is empty until the step that ends the research.
 export type StreamEvent =
-  | { type: 'step'; node: string; messages: AgentMessage[] }
+  | { type: 'step'; node: string; messages: AgentMessage[]; profile: string }
   | { type: 'interrupt'; tool_call: ToolCall }
   | { type: 'done' }
   | { type: 'error'; message: string }
@@ -43,13 +61,8 @@ export function fetchConversation(conversationId: string): Promise<StoredConvers
   return getJson(`/conversations/${conversationId}`)
 }
 
-export async function startConversation(message: string): Promise<string> {
-  return (await postJson('/conversations', { message })).conversation_id
-}
-
-// Adds a follow-up question to an existing conversation, so the agent keeps the earlier messages.
-export async function sendMessage(conversationId: string, message: string): Promise<void> {
-  await postJson(`/conversations/${conversationId}/messages`, { message })
+export async function startConversation(request: ResearchRequest): Promise<string> {
+  return (await postJson('/conversations', request)).conversation_id
 }
 
 // After this call the conversation is ready to continue: open the stream again to see the rest.
