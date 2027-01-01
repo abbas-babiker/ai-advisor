@@ -1,8 +1,8 @@
 import { useEffect, useRef, useState } from 'react'
 import * as api from './api.ts'
 import type { ConversationSummary, ResearchRequest, StreamEvent, UseCase } from './api.ts'
+import Header from './Header.tsx'
 import Home from './Home.tsx'
-import Icon, { Logo } from './Icon.tsx'
 import Research from './Research.tsx'
 import type { RunStatus, Stage } from './Research.tsx'
 import { proposalSteps, stepsFromMessages } from './steps.ts'
@@ -129,25 +129,7 @@ export default function App() {
   const running = status === 'running'
   return (
     <div className="app">
-      <header className="top">
-        <span className="brand"><Logo />AI Use Case Advisor</span>
-        {conversationId && (
-          <>
-            {/* A run that is streaming belongs to this view, so the way back opens when it ends. */}
-            <button type="button" className="back" disabled={running} onClick={goHome}>
-              <Icon name="back" />All discoveries
-            </button>
-            <nav className="stages" aria-label="Run stages">
-              <button type="button" aria-current={stage === 'research' ? 'step' : undefined} onClick={() => setStage('research')}>
-                {useCases.length ? <Icon name="check" /> : <span>1</span>}Research
-              </button>
-              <button type="button" aria-current={stage === 'use_cases' ? 'step' : undefined} disabled={!useCases.length} onClick={() => setStage('use_cases')}>
-                <span>2</span>Use cases
-              </button>
-            </nav>
-          </>
-        )}
-      </header>
+      <Header inRun={conversationId !== ''} running={running} stage={stage} hasUseCases={useCases.length > 0} onHome={goHome} onStage={setStage} />
       {conversationId ? (
         <Research
           organization={organization}
