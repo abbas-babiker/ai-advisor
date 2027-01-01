@@ -1,7 +1,7 @@
 import type { ReactNode } from 'react'
 import Markdown from 'react-markdown'
 import Icon from './Icon.tsx'
-import { hostOf } from './steps.ts'
+import { addressOf, hostOf } from './steps.ts'
 import type { Step } from './steps.ts'
 import './research.css'
 
@@ -134,7 +134,7 @@ export default function Research({ organization, sector, status, errorMessage, s
                   <span className="number">{step.source}</span>
                   <a href={step.link} target="_blank" rel="noreferrer">
                     {step.text}
-                    <span className="meta">{hostOf(step.link ?? '')}</span>
+                    <span className="meta">{addressOf(step.link ?? '')}</span>
                   </a>
                 </li>
               ))}

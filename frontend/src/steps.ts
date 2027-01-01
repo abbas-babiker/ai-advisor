@@ -41,7 +41,11 @@ function describeMessage(message: AgentMessage): Omit<Step, 'time'>[] {
   }
   const results = parseResults(message.text)
   if (!results) return [{ kind: 'note', label: 'Tool result', text: message.text }]
-  return results.map((result) => ({ kind: 'source', label: 'Result', text: result.title, link: result.link }))
+  // A page without a title comes back with its address as the title: the host name reads better.
+  return results.map((result) => {
+    const title = /^https?:\/\//.test(result.title) ? hostOf(result.link) : result.title
+    return { kind: 'source', label: 'Result', text: title, link: result.link }
+  })
 }
 
 // "earlier" holds the rows already shown, so source numbers continue and a page found twice is listed once.
@@ -64,6 +68,16 @@ export function stepsFromMessages(messages: AgentMessage[], earlier: Step[] = []
 export function hostOf(link: string): string {
   try {
     return new URL(link).host.replace(/^www\./, '')
+  } catch {
+    return link
+  }
+}
+
+// The host and the path: two pages of one site often share a title, and this tells them apart.
+export function addressOf(link: string): string {
+  try {
+    const url = new URL(link)
+    return decodeURI(hostOf(link) + url.pathname.replace(/\/$/, ''))
   } catch {
     return link
   }
