@@ -50,7 +50,9 @@ and mark the gaps as assumptions."""
 
 
 def intake(state: AgentState) -> dict:
-    lines = [f"Organization: {state['organization']}", f"Sector: {state['sector']}"]
+    lines = [f"Organization: {state['organization']}"]
+    if state["sector"]:
+        lines.append(f"Sector: {state['sector']}")
     if state["notes"]:
         lines.append(f"Notes from the consultant: {state['notes']}")
     request = "Research this organization and write its profile.\n" + "\n".join(lines)
@@ -126,12 +128,12 @@ def ask_human(request: dict) -> dict:
 
 
 def main() -> None:
-    if len(sys.argv) < 3:
-        sys.exit('Usage: uv run python -m app.agent "organization" "sector" ["notes"]')
+    if len(sys.argv) < 2:
+        sys.exit('Usage: uv run python -m app.agent "organization" ["sector"] ["notes"]')
     graph = build_graph(get_llm(), open_checkpointer())
     config = {"configurable": {"thread_id": str(uuid.uuid4())}}
-    notes = " ".join(sys.argv[3:])
-    graph_input = {"organization": sys.argv[1], "sector": sys.argv[2], "notes": notes, "language": "English"}
+    sector, notes = " ".join(sys.argv[2:3]), " ".join(sys.argv[3:])
+    graph_input = {"organization": sys.argv[1], "sector": sector, "notes": notes, "language": "English"}
     while (request := print_steps(graph, graph_input, config)) is not None:
         graph_input = Command(resume=ask_human(request))
 

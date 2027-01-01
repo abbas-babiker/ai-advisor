@@ -5,7 +5,7 @@ from langgraph.graph.message import add_messages
 
 
 class AgentState(TypedDict):
-    # The input of a run: what the consultant typed in the form.
+    # The input of a run: what the consultant typed in the form. Only the organization is never empty.
     organization: str
     sector: str
     notes: str

@@ -44,6 +44,12 @@ def test_intake_turns_the_form_into_the_research_request():
     assert "Notes from the consultant: They sell online." in request
 
 
+def test_intake_leaves_out_an_empty_sector():
+    graph = start_run([AIMessage("Profile.")], {**RESEARCH_INPUT, "sector": ""})
+
+    assert graph.get_state(CONFIG).values["messages"][0].content.endswith("Organization: Acme")
+
+
 def test_the_answer_without_a_tool_call_is_the_profile():
     graph = start_run([AIMessage("Profile.")])
 

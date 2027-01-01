@@ -24,13 +24,14 @@ app = FastAPI(title="AI Use Case Advisor")
 pending_inputs: dict[str, dict | Command] = {}
 
 
-# Leading and trailing spaces are removed, so a name made of spaces is refused as empty.
-RequiredText = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=200)]
+# Only the organization is required. Leading and trailing spaces are removed, so a name made of spaces
+# is refused as empty.
+ShortText = Annotated[str, StringConstraints(strip_whitespace=True, max_length=200)]
 
 
 class ResearchRequest(BaseModel):
-    organization: RequiredText
-    sector: RequiredText
+    organization: ShortText = Field(min_length=1)
+    sector: ShortText = ""
     notes: str = Field("", max_length=2000)
     language: Literal["English", "Arabic"] = "English"
 
@@ -79,9 +80,19 @@ def start_conversation(request: ResearchRequest) -> dict:
     return {"conversation_id": conversation_id}
 
 
+def describe_run(conversation_id: str) -> dict:
+    state = get_graph().get_state(thread_config(conversation_id))
+    status = "ready" if state.values.get("profile") else "waiting" if state.interrupts else "unfinished"
+    searches = sum(len(getattr(message, "tool_calls", [])) for message in state.values.get("messages", []))
+    return {"sector": state.values.get("sector", ""), "status": status, "searches": searches}
+
+
 @app.get("/conversations")
 def list_conversations() -> list[dict]:
-    return conversations.list_conversations(database_path())
+    # shortcut: one read of the stored state per conversation, upgrade to columns in the conversations table
+    # when the list grows long.
+    rows = conversations.list_conversations(database_path())
+    return [{**row, **describe_run(row["conversation_id"])} for row in rows]
 
 
 # What the page needs to show a conversation again after a reload. It is read from the checkpointer.
@@ -91,8 +102,8 @@ def get_conversation(conversation_id: str) -> dict:
     if not state.values:
         raise HTTPException(404, "Conversation not found")
     return {
-        "organization": state.values["organization"],
-        "sector": state.values["sector"],
+        "organization": state.values.get("organization", ""),
+        "sector": state.values.get("sector", ""),
         "profile": state.values.get("profile", ""),
         "messages": [message_to_dict(message) for message in state.values.get("messages", [])],
         "pending_tool_call": state.interrupts[0].value["tool_call"] if state.interrupts else None,
