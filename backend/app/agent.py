@@ -13,8 +13,8 @@ from langgraph.graph.state import CompiledStateGraph
 from langgraph.prebuilt import ToolNode
 from langgraph.types import Command
 
-from app.approval import ask_approval, skip_rejected
 from app.config import Settings
+from app.discovery_pack import DiscoveryPack, build_discovery_pack, human_review
 from app.llm import get_llm
 from app.state import AgentState
 from app.tools import TOOLS
@@ -22,8 +22,6 @@ from app.use_cases import UseCaseList, propose_use_cases
 
 # One step is one call of the LLM in the research loop. A step may hold several searches.
 MAX_SEARCH_STEPS = 5  #TODO later we make it user configurable with max = X set here
-# True puts the approval step back before every tool call.
-REVIEW_TOOL_CALLS = False
 
 SYSTEM_PROMPT = """You help a consultant prepare a first AI discovery session with an organization.
 Research the organization with the search_web tool, then write a short profile of it.
@@ -60,30 +58,25 @@ def intake(state: AgentState) -> dict:
     return {"messages": [HumanMessage(request)], "step_count": 0}
 
 
-def route_after_research(state: AgentState) -> Literal["approval", "tools", "propose_use_cases"]:
-    if not state["messages"][-1].tool_calls:
-        return "propose_use_cases"
-    return "approval" if REVIEW_TOOL_CALLS else "tools"
+def route_after_research(state: AgentState) -> Literal["tools", "propose_use_cases"]:
+    return "tools" if state["messages"][-1].tool_calls else "propose_use_cases"
 
 
 def build_graph(llm: BaseChatModel, checkpointer: BaseCheckpointSaver) -> CompiledStateGraph:
     llm_with_tools = llm.bind_tools(TOOLS)
     proposer = llm.with_structured_output(UseCaseList)
+    pack_writer = llm.with_structured_output(DiscoveryPack)
 
     def research(state: AgentState) -> dict:
         # At the step limit the LLM is called without the tools, so it can only write the profile.
         at_limit = state["step_count"] >= MAX_SEARCH_STEPS
         prompt = SYSTEM_PROMPT.format(language=state["language"], max_steps=MAX_SEARCH_STEPS)
         system_message = SystemMessage(prompt + STEP_LIMIT_NOTE if at_limit else prompt)
-        # The note is added here, after the tool result: providers reject a message between a tool call and its result.
-        # The marker tells the note apart from the user's own messages. It is not sent to the provider.
-        note = [HumanMessage(state["edit_note"], additional_kwargs={"note": True})] if state.get("edit_note") else []
         model = llm if at_limit else llm_with_tools
         # The system prompt is sent with every call and is not stored with the messages.
-        response = model.invoke([system_message, *state["messages"], *note])
+        response = model.invoke([system_message, *state["messages"]])
         return {
-            "messages": [*note, response],
-            "edit_note": "",
+            "messages": [response],
             "step_count": state["step_count"] + 1,
             "profile": "" if response.tool_calls else str(response.text),
         }
@@ -91,15 +84,17 @@ def build_graph(llm: BaseChatModel, checkpointer: BaseCheckpointSaver) -> Compil
     builder = StateGraph(AgentState)
     builder.add_node("intake", intake)
     builder.add_node("research", research)
-    builder.add_node("approval", ask_approval)
-    builder.add_node("tools", ToolNode(TOOLS, wrap_tool_call=skip_rejected))
+    builder.add_node("tools", ToolNode(TOOLS))
     builder.add_node("propose_use_cases", lambda state: propose_use_cases(state, proposer))
+    builder.add_node("human_review", human_review)
+    builder.add_node("build_discovery_pack", lambda state: build_discovery_pack(state, pack_writer))
     builder.add_edge(START, "intake")
     builder.add_edge("intake", "research")
     builder.add_conditional_edges("research", route_after_research)
-    builder.add_edge("approval", "tools")
     builder.add_edge("tools", "research")
-    builder.add_edge("propose_use_cases", END)
+    builder.add_edge("propose_use_cases", "human_review")
+    builder.add_edge("human_review", "build_discovery_pack")
+    builder.add_edge("build_discovery_pack", END)
     return builder.compile(checkpointer=checkpointer)
 
 
@@ -109,29 +104,28 @@ def open_checkpointer() -> SqliteSaver:
 
 
 def print_steps(graph: CompiledStateGraph, graph_input: dict | Command, config: dict) -> dict | None:
-    """Run until the graph finishes or pauses. Return the approval request if it paused."""
+    """Run until the graph finishes or pauses. Return the review request if it paused."""
     for chunk in graph.stream(graph_input, config, stream_mode="updates", version="v2"):
         for node, update in chunk["data"].items():
             if node == "__interrupt__":
                 return update[0].value
-            for message in (update or {}).get("messages", []):
-                label = "note" if message.additional_kwargs.get("note") else node
-                print(f"[{label}] {message.text or message.tool_calls}")
-            for use_case in (update or {}).get("use_cases", []):
+            update = update or {}
+            for message in update.get("messages", []):
+                print(f"[{node}] {message.text or message.tool_calls}")
+            for use_case in update.get("use_cases", []):
                 scores = f"value {use_case['value_score']}, feasibility {use_case['feasibility_score']}"
-                print(f"[{node}] {use_case['title']} ({use_case['approach']}, {scores}, {len(use_case['sources'])} sources)")
+                print(f"[{node}] {use_case['id']}: {use_case['title']} ({use_case['approach']}, {scores})")
+            if "discovery_pack" in update:
+                print(f"[{node}] {json.dumps(update['discovery_pack'], ensure_ascii=False, indent=2)}")
     return None
 
 
-def ask_human(request: dict) -> dict:
-    tool_call = request["tool_call"]
-    print(f"Approval needed for {tool_call['name']} with arguments {json.dumps(tool_call['args'])}")
-    answer = input("Press Enter to approve, type new arguments as JSON, or type 'reject' and a reason: ").strip()
-    if not answer:
-        return {"action": "approve"}
-    if answer.lower().startswith("reject"):
-        return {"action": "reject", "reason": answer[len("reject"):].strip()}
-    return {"action": "edit", "args": json.loads(answer)}
+def ask_reviewer(request: dict) -> dict:
+    ids = [use_case["id"] for use_case in request["use_cases"]]
+    answer = input("Ids of the use cases to keep, separated by commas, or Enter to keep all: ")
+    selected = [one.strip() for one in answer.split(",") if one.strip() in ids] or ids
+    notes = input("Notes for the discovery pack, or Enter for none: ").strip()
+    return {"selected_ids": selected, "use_case_notes": {}, "review_notes": notes}
 
 
 def main() -> None:
@@ -142,7 +136,7 @@ def main() -> None:
     sector, notes = " ".join(sys.argv[2:3]), " ".join(sys.argv[3:])
     graph_input = {"organization": sys.argv[1], "sector": sector, "notes": notes, "language": "English"}
     while (request := print_steps(graph, graph_input, config)) is not None:
-        graph_input = Command(resume=ask_human(request))
+        graph_input = Command(resume=ask_reviewer(request))
 
 
 if __name__ == "__main__":

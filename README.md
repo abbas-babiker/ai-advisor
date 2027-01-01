@@ -8,18 +8,20 @@ business value and feasibility and linked to its sources.
 
 - **Agent**: a LangGraph graph with an intake step, a research loop (one LLM node and one web
   search tool), a limit on the number of search rounds, a system prompt with the agent's rules,
-  and a step that proposes scored AI use cases as structured output.
+  a step that proposes scored AI use cases as structured output, a pause for the user
+  review, and a step that writes the discovery pack.
 - **Backend**: a FastAPI app that stores the runs and streams the agent steps to the browser.
 - **Frontend**: one React page with two views: the list of discoveries with a card that opens the
-  form for a new one and a delete button on each run, and the view of one run. A run has two stages, chosen in the header: the research
-  (live timeline, pages found, profile) and the proposed use cases as cards. The views also fit
-  a phone screen.
+  form for a new one and a delete button on each run, and the view of one run. A run has two
+  stages, chosen in the header: the research (live timeline, pages found, profile) and the
+  proposed use cases as cards. The views also fit a phone screen.
 
 ## How it works
 
 ```
 START -> intake -> research --(asks for searches)--> tools -> research -> ...
-                           \--(writes the profile)--> propose_use_cases -> END
+                           \--(writes the profile)--> propose_use_cases
+propose_use_cases -> human_review (the run pauses) -> build_discovery_pack -> END
 ```
 
 1. **intake** turns the form into the request. Only the organization is required; sector, notes
@@ -33,18 +35,23 @@ START -> intake -> research --(asks for searches)--> tools -> research -> ...
    approach (predictive, generative or agentic), the data needed, a value score and a feasibility
    score from 1 to 5 with a reason each, and source links. A link that no search returned is
    removed.
+6. **human_review** pauses the run. The user keeps the use cases worth discussing and can
+   add a note to each and one overall note. The run continues with that answer.
+7. **build_discovery_pack** reads the research, the kept use cases and the notes, and returns the
+   discovery pack as structured output: an agenda with minutes, "why build it" (2 to 3 benefits
+   per kept use case, each resting on a fact from the research), questions for the business
+   owner, the data owner, IT and security, a data checklist, one success metric per kept use
+   case, and a proof of value plan (the use case to prove first and why, scope, duration, risks).
+   An entry for a use case that was not kept is removed.
 
 The rules in the system prompt: start with the organization's own website, use only what the
 search results say, give a source link for every fact, mark anything else as an assumption,
 treat the consultant's notes as guidance and not as facts, and write in the chosen language.
+The pack has one more: never invent a number, and start an estimate with "Assumption:".
 
 Runs are stored in a SQLite file. They survive a backend restart, a page reload brings the
 current one back, and the home view lists the earlier ones. The address of a run is
 `/conversation/<id>`.
-
-The approval step of version 0.1.0 (approve, edit or reject each tool call) is still in the
-code but switched off, because search only reads. `REVIEW_TOOL_CALLS` in `backend/app/agent.py`
-switches it on.
 
 ## Requirements
 
@@ -72,11 +79,12 @@ Then fill in `.env`:
 make dev
 ```
 
-This starts the backend on http://localhost:8000 and the page on http://localhost:5173.
-Open the page, press "New discovery", type an organization and press "Start research".
+This starts the backend on http://localhost:8000 and the frontend on http://localhost:5173.
+Open the frontend, press "New discovery", type an organization and press "Start research".
 Press Ctrl+C to stop both.
 
-The agent also runs from the command line, without the backend or the page:
+The agent also runs from the command line, without the backend or the frontend. At the pause it
+asks which use cases to keep:
 
 ```
 cd backend && uv run python -m app.agent "IKEA" "optional sector" "optional notes"
@@ -95,15 +103,16 @@ The tests use a fake LLM and a fake search, so they need no `.env` and no API ke
 | Route | What it does |
 |---|---|
 | `POST /conversations` | Starts a run. Body: `{"organization": "...", "sector": "", "notes": "", "language": "English"}`. Only `organization` is required. `language` is `English` (the default) or `Arabic`. Returns `{"conversation_id": "..."}`. |
-| `GET /conversations` | Lists the runs, newest first, with title, date, sector, status, number of searches and number of use cases. A run is `ready` when it has use cases. |
-| `GET /conversations/{id}` | Returns the organization, the sector, the profile, the use cases and the stored messages. |
+| `GET /conversations` | Lists the runs, newest first, with title, date, sector, status, number of searches and number of use cases. The status is `ready` (the pack is written), `waiting` (paused for the review) or `unfinished`. |
+| `GET /conversations/{id}` | Returns the organization, the sector, the profile, the use cases, the review (kept ids and notes), the discovery pack, the stored messages and whether the run waits for the review. |
 | `DELETE /conversations/{id}` | Deletes a run for good: its entry in the list and everything stored for it. Answers 204, or 404 for an unknown run. |
 | `GET /conversations/{id}/stream` | Streams the steps as server-sent events until the agent finishes or pauses. |
-| `POST /conversations/{id}/resume` | Sends the decision for a waiting tool call. Only used when the approval step is switched on. |
+| `POST /conversations/{id}/resume` | Sends the review of a waiting run. Body: `{"selected_ids": ["uc-1"], "use_case_notes": {"uc-1": "..."}, "review_notes": "..."}`. At least one id is required. Answers 404 when the run is not waiting and 422 for an id that was not proposed. Open the stream again to see the rest. |
 
 After starting a run, open the stream to see what the agent does. Stream events are JSON with a
 `type`: `step`, `interrupt`, `done` or `error`. The `step` event that ends the research carries
-the profile, and the `step` event after it carries the use cases.
+the profile, and the `step` event after it carries the use cases. `interrupt` means the run
+waits for the review. After the resume, the last `step` event carries the discovery pack.
 
 Interactive API documentation is at http://localhost:8000/docs while the backend is running.
 
@@ -114,7 +123,7 @@ backend/app/
   main.py           FastAPI app and routes
   agent.py          graph, system prompt, step limit and command line entry point
   use_cases.py      the use case model, the proposal prompt and the step that proposes use cases
-  approval.py       the approval step for tool calls (switched off)
+  discovery_pack.py the pack models, the pack prompt, the review pause and the step that writes the pack
   state.py          state types
   tools.py          the web search tool, and the one function that knows the search provider
   llm.py            get_llm(), the one place that picks the LLM provider
@@ -122,11 +131,10 @@ backend/app/
   config.py         settings read from .env
 backend/tests/
 frontend/src/
-  App.tsx           the page: state, event handling, the header and the stage navigation
+  App.tsx           the app: state, event handling, the header and the stage navigation
   Home.tsx          the list of discoveries and the dialog with the form that starts one
   Research.tsx      one run: status and counters, and the research stage (timeline, pages found, profile)
   UseCases.tsx      the use cases stage: one card per proposed use case
-  Approval.tsx      the Approve / Edit / Reject panel (only with the approval step on)
   Icon.tsx          the icons and the logo
   steps.ts          turns the agent's messages into timeline rows
   api.ts            the calls to the backend
@@ -145,8 +153,13 @@ frontend/src/
 - A source link of a use case is compared with the search results as text, so a link the LLM
   rewrote is removed with the invented ones. A use case can end with no source.
 - "Pages found" lists every search result, not only the ones the profile cites.
-- A run stored by version 0.2.0 has a profile and no use cases. It is listed as "Not finished"
-  and still opens.
+- A run stored by version 0.2.0 or 0.3.0 ended before the review. It is listed as "Not finished",
+  still opens, and cannot be continued.
+- The review is final: the selection cannot be changed once the pack is written.
+- An answer of the LLM that does not fit the pack model ends the run with an error. The review is
+  kept, but the run cannot be resumed a second time.
+- The pack names the use case to prove first by its id. That id is not checked against the kept
+  ones.
 - The stage on screen is not part of the address. A reload opens the use cases when the run has
   them, and the research otherwise.
 - A run that is deleted while it is still streaming in another window stores its remaining steps
@@ -155,7 +168,7 @@ frontend/src/
   live view: the run then shows as "Not finished".
 - The times in the timeline are measured in the browser and are not stored, so a reopened run
   shows none.
-- The font (Google Sans Flex) is loaded from Google Fonts. Without a connection the page uses the
-  system sans-serif font.
-- No authentication: everyone who can open the page sees every run. This is for local
+- The font (Google Sans Flex) is loaded from Google Fonts. Without a connection the frontend uses
+  the system sans-serif font.
+- No authentication: everyone who can open the frontend sees every run. This is for local
   development only.

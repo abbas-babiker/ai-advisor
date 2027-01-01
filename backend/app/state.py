@@ -18,8 +18,10 @@ class AgentState(TypedDict):
     profile: NotRequired[str]
     # The proposed AI use cases, each one a UseCase (see use_cases.py) stored as a dict.
     use_cases: NotRequired[list[dict]]
-    # Set when a human edits a tool call. The research node adds it to the conversation after the tool result.
-    edit_note: NotRequired[str]
-    # Tool call id -> rejection text, set when a human rejects a tool call. The tool node returns the text
-    # as the result of that call instead of running the tool.
-    rejections: NotRequired[dict[str, str]]
+    # The consultant's review: the ids of the use cases to keep, a note per kept use case (id -> note)
+    # and one overall note.
+    selected_ids: NotRequired[list[str]]
+    use_case_notes: NotRequired[dict[str, str]]
+    review_notes: NotRequired[str]
+    # The discovery pack for the kept use cases: a DiscoveryPack (see discovery_pack.py) stored as a dict.
+    discovery_pack: NotRequired[dict]

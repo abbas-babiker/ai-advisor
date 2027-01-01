@@ -16,8 +16,8 @@ CREATE TABLE IF NOT EXISTS conversations (
 
 
 def connect(database_path: str) -> sqlite3.Connection:
-    # shortcut: a new connection per call, so nothing is shared between server threads,
-    # upgrade to a connection pool if the list is read very often.
+    # HACK: a new connection per call, so nothing is shared between server threads.
+    # Use a connection pool if the list is read very often.
     connection = sqlite3.connect(database_path)
     connection.execute(CREATE_TABLE)
     return connection
