@@ -11,7 +11,7 @@ business value and feasibility and linked to its sources.
   and a step that proposes scored AI use cases as structured output.
 - **Backend**: a FastAPI app that stores the runs and streams the agent steps to the browser.
 - **Frontend**: one React page with two views: the list of discoveries with a card that opens the
-  form for a new one, and the view of one run. A run has two stages, chosen in the header: the research
+  form for a new one and a delete button on each run, and the view of one run. A run has two stages, chosen in the header: the research
   (live timeline, pages found, profile) and the proposed use cases as cards. The views also fit
   a phone screen.
 
@@ -97,6 +97,7 @@ The tests use a fake LLM and a fake search, so they need no `.env` and no API ke
 | `POST /conversations` | Starts a run. Body: `{"organization": "...", "sector": "", "notes": "", "language": "English"}`. Only `organization` is required. `language` is `English` (the default) or `Arabic`. Returns `{"conversation_id": "..."}`. |
 | `GET /conversations` | Lists the runs, newest first, with title, date, sector, status, number of searches and number of use cases. A run is `ready` when it has use cases. |
 | `GET /conversations/{id}` | Returns the organization, the sector, the profile, the use cases and the stored messages. |
+| `DELETE /conversations/{id}` | Deletes a run for good: its entry in the list and everything stored for it. Answers 204, or 404 for an unknown run. |
 | `GET /conversations/{id}/stream` | Streams the steps as server-sent events until the agent finishes or pauses. |
 | `POST /conversations/{id}/resume` | Sends the decision for a waiting tool call. Only used when the approval step is switched on. |
 
@@ -148,6 +149,8 @@ frontend/src/
   and still opens.
 - The stage on screen is not part of the address. A reload opens the use cases when the run has
   them, and the research otherwise.
+- A run that is deleted while it is still streaming in another window stores its remaining steps
+  again. They stay in the database without an entry in the list.
 - While a run is streaming you cannot go back to the list. A page reload during a run loses the
   live view: the run then shows as "Not finished".
 - The times in the timeline are measured in the browser and are not stored, so a reopened run
