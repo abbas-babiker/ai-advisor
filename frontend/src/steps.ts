@@ -1,5 +1,5 @@
 // Turns the agent's messages into the rows of the timeline.
-import type { AgentMessage, Decision, ToolCall } from './api.ts'
+import type { AgentMessage, ToolCall } from './api.ts'
 
 export type StepKind = 'request' | 'search' | 'source' | 'profile' | 'note' | 'review'
 
@@ -13,13 +13,7 @@ export function formatToolCall(toolCall: ToolCall): string {
   return `${toolCall.name}(${JSON.stringify(toolCall.args)})`
 }
 
-export function describeDecision(decision: Decision): string {
-  if (decision.action === 'approve') return 'Approved by you'
-  if (decision.action === 'edit') return `Changed by you to ${JSON.stringify(decision.args)}`
-  return decision.reason ? `Rejected by you: ${decision.reason}` : 'Rejected by you'
-}
-
-// The search tool answers with a JSON list of results. Anything else, such as a rejection, is plain text.
+// The search tool answers with a JSON list of results. Anything else, such as an error, is plain text.
 function parseResults(text: string): SearchResult[] | null {
   try {
     const value: unknown = JSON.parse(text)
@@ -31,7 +25,6 @@ function parseResults(text: string): SearchResult[] | null {
 
 function describeMessage(message: AgentMessage): Omit<Step, 'time'>[] {
   if (message.role === 'human') return [{ kind: 'request', label: 'Request', text: message.text }]
-  if (message.role === 'note') return [{ kind: 'note', label: 'Note to the agent', text: message.text }]
   if (message.role === 'ai') {
     if (message.tool_calls.length === 0) return [{ kind: 'profile', label: 'Profile', text: 'Wrote the profile' }]
     return message.tool_calls.map((call) => {
