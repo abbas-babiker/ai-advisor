@@ -1,7 +1,7 @@
 export type ToolCall = { name: string; args: Record<string, unknown>; id: string }
 
 // "human" is the research request that the backend builds from the form.
-export type AgentMessage = { role: 'human' | 'ai' | 'tool' | 'note'; text: string; tool_calls: ToolCall[] }
+export type AgentMessage = { role: 'human' | 'ai' | 'tool'; text: string; tool_calls: ToolCall[] }
 
 export type ResearchRequest = { organization: string; sector: string; notes: string; language: 'English' | 'Arabic' }
 
@@ -19,7 +19,7 @@ export type UseCase = {
   sources: string[]
 }
 
-// "ready": the use cases are proposed. "waiting": paused for an approval.
+// "ready": the use cases are proposed. "waiting": paused for the review.
 // "unfinished": still running, or it stopped before the use cases. "use_cases" is how many were proposed.
 export type ConversationSummary = {
   conversation_id: string
@@ -38,21 +38,17 @@ export type StoredConversation = {
   profile: string
   use_cases: UseCase[]
   messages: AgentMessage[]
-  pending_tool_call: ToolCall | null
+  // True while the run is paused for the consultant's review of the use cases.
+  waiting_for_review: boolean
   finished: boolean
 }
 
 // "profile" is empty until the step that ends the research, "use_cases" until the step after it.
 export type StreamEvent =
   | { type: 'step'; node: string; messages: AgentMessage[]; profile: string; use_cases: UseCase[] }
-  | { type: 'interrupt'; tool_call: ToolCall }
+  | { type: 'interrupt' }
   | { type: 'done' }
   | { type: 'error'; message: string }
-
-export type Decision =
-  | { action: 'approve' }
-  | { action: 'edit'; args: Record<string, unknown> }
-  | { action: 'reject'; reason: string }
 
 async function postJson(path: string, body: unknown): Promise<{ conversation_id: string }> {
   const response = await fetch(path, {
@@ -85,11 +81,6 @@ export async function deleteConversation(conversationId: string): Promise<void> 
 
 export async function startConversation(request: ResearchRequest): Promise<string> {
   return (await postJson('/conversations', request)).conversation_id
-}
-
-// After this call the conversation is ready to continue: open the stream again to see the rest.
-export async function resumeConversation(conversationId: string, decision: Decision): Promise<void> {
-  await postJson(`/conversations/${conversationId}/resume`, decision)
 }
 
 export function streamConversation(conversationId: string, onEvent: (event: StreamEvent) => void): void {

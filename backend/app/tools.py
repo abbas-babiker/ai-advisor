@@ -8,7 +8,7 @@ MAX_RESULTS = 5
 
 def tavily_search(query: str) -> list[dict]:
     # The only code that knows the search provider: swap the provider here.
-    # shortcut: a failed search raises and ends the run with an error
+    # TODO: handle a failed search. Today it raises and ends the run with an error.
     response = TavilyClient(api_key=Settings().tavily_api_key).search(query, max_results=MAX_RESULTS)
     return [
         {"title": result["title"], "link": result["url"], "snippet": result["content"]}

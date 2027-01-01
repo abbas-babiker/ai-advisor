@@ -1,4 +1,3 @@
-import type { ReactNode } from 'react'
 import Markdown from 'react-markdown'
 import type { UseCase } from './api.ts'
 import Icon from './Icon.tsx'
@@ -31,8 +30,6 @@ type Props = {
   useCases: UseCase[]
   stage: Stage
   onShowResearch: () => void
-  // The approval panel, when a tool call waits for a decision.
-  children: ReactNode
 }
 
 function Counter({ label, value }: { label: string; value: string | number }) {
@@ -59,7 +56,7 @@ function TimelineRow({ step }: { step: Step }) {
   )
 }
 
-export default function Research({ organization, sector, status, errorMessage, steps, profile, useCases, stage, onShowResearch, children }: Props) {
+export default function Research({ organization, sector, status, errorMessage, steps, profile, useCases, stage, onShowResearch }: Props) {
   const sources = steps.filter((step) => step.kind === 'source')
   const searches = steps.filter((step) => step.kind === 'search').length
   const elapsed = steps.at(-1)?.time
@@ -101,7 +98,6 @@ export default function Research({ organization, sector, status, errorMessage, s
                 <p>Go back to all discoveries and start a new one.</p>
               </section>
             )}
-            {children}
             {profile && (
               <section className="panel">
                 <div className="panel-head">

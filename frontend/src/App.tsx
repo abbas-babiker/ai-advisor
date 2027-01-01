@@ -1,12 +1,11 @@
 import { useEffect, useRef, useState } from 'react'
 import * as api from './api.ts'
-import type { ConversationSummary, Decision, ResearchRequest, StreamEvent, ToolCall, UseCase } from './api.ts'
-import Approval from './Approval.tsx'
+import type { ConversationSummary, ResearchRequest, StreamEvent, UseCase } from './api.ts'
 import Home from './Home.tsx'
 import Icon, { Logo } from './Icon.tsx'
 import Research from './Research.tsx'
 import type { RunStatus, Stage } from './Research.tsx'
-import { describeDecision, proposalSteps, stepsFromMessages } from './steps.ts'
+import { proposalSteps, stepsFromMessages } from './steps.ts'
 import type { Step } from './steps.ts'
 
 function idFromAddressBar(): string {
@@ -31,8 +30,6 @@ export default function App() {
   const [steps, setSteps] = useState<Step[]>([])
   const [status, setStatus] = useState<RunStatus>('loading')
   const [errorMessage, setErrorMessage] = useState('')
-  // The tool call waiting for a decision. Only set when the approval step is switched on in the backend.
-  const [pendingCall, setPendingCall] = useState<ToolCall | null>(null)
   // When the run on screen was started in this browser, for the times in the timeline. 0 for a run loaded from the server.
   const startedAt = useRef(0)
 
@@ -71,13 +68,10 @@ export default function App() {
     setSteps(run.steps)
     setStatus(run.status)
     setErrorMessage('')
-    setPendingCall(null)
   }
 
   function handleEvent(event: StreamEvent) {
     if (event.type === 'step') {
-      // The decision was already added to the timeline when the button was clicked.
-      if (event.node === 'approval') return
       const proposed = proposalSteps(event.use_cases.length, elapsed())
       setSteps((current) => [...current, ...stepsFromMessages(event.messages, current, elapsed()), ...proposed])
       if (event.profile) setProfile(event.profile)
@@ -86,8 +80,8 @@ export default function App() {
         setStage('use_cases')
       }
     } else if (event.type === 'interrupt') {
-      setPendingCall(event.tool_call)
       setStatus('waiting')
+      refreshConversations()
     } else {
       setStatus(event.type === 'done' ? 'ready' : 'failed')
       if (event.type === 'error') setErrorMessage(event.message)
@@ -111,30 +105,16 @@ export default function App() {
     }
   }
 
-  async function decide(decision: Decision) {
-    setSteps((current) => [...current, { kind: 'review', label: 'Your decision', text: describeDecision(decision), time: elapsed() }])
-    setPendingCall(null)
-    setStatus('running')
-    try {
-      await api.resumeConversation(conversationId, decision)
-      api.streamConversation(conversationId, handleEvent)
-    } catch (error) {
-      handleEvent({ type: 'error', message: messageOf(error) })
-    }
-  }
-
-  // Loads a stored run from the server, including a tool call that is still waiting for a decision.
+  // Loads a stored run from the server.
   async function openConversation(id: string) {
     startedAt.current = 0
     showRun({ organization: '', sector: '', profile: '', useCases: [], steps: [], status: 'loading' })
     setConversationId(id)
     try {
       const stored = await api.fetchConversation(id)
-      const waiting = stored.pending_tool_call !== null
-      const status = waiting ? 'waiting' : stored.use_cases.length ? 'ready' : 'unfinished'
+      const status = stored.waiting_for_review ? 'waiting' : stored.use_cases.length ? 'ready' : 'unfinished'
       const steps = [...stepsFromMessages(stored.messages), ...proposalSteps(stored.use_cases.length)]
       showRun({ ...stored, useCases: stored.use_cases, steps, status })
-      setPendingCall(stored.pending_tool_call)
     } catch (error) {
       handleEvent({ type: 'error', message: messageOf(error) })
     }
@@ -179,10 +159,7 @@ export default function App() {
           useCases={useCases}
           stage={stage}
           onShowResearch={() => setStage('research')}
-        >
-          {/* The key gives each approval request a fresh form, so an earlier edit does not leak into the next one. */}
-          {pendingCall && <Approval key={pendingCall.id} toolCall={pendingCall} onDecide={decide} />}
-        </Research>
+        />
       ) : (
         <Home conversations={conversations} busy={running} error={errorMessage} onStart={start} onOpen={openConversation} onDelete={deleteConversation} />
       )}

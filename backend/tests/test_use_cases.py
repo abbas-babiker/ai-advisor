@@ -18,7 +18,6 @@ def test_the_use_cases_get_their_ids_here_and_lose_a_link_no_search_returned():
     graph = start_run(SEARCH_THEN_PROFILE)
 
     state = graph.get_state(CONFIG)
-    assert state.next == ()
     assert state.values["use_cases"] == [{**USE_CASE, "id": "uc-1", "sources": ["https://example.com/cats"]}]
 
 
@@ -56,7 +55,7 @@ def test_the_stream_the_stored_conversation_and_the_list_carry_the_use_cases(con
     assert events[4]["use_cases"][0]["title"] == "Forecast demand"
     assert main.get_conversation(conversation_id)["use_cases"] == events[4]["use_cases"]
     listed = main.list_conversations()[0]
-    assert (listed["status"], listed["use_cases"]) == ("ready", 1)
+    assert (listed["status"], listed["use_cases"]) == ("waiting", 1)
 
 
 def test_a_run_that_stopped_at_the_profile_is_unfinished_and_still_opens(conversation_id):  # noqa: F811
