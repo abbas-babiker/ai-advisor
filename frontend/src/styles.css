@@ -7,6 +7,7 @@
   --muted: #5b6478;
   --line: #e3e7ee;
   --control: #8a93a6;
+  --track: #d5dae3;
   --accent: #146b5a;
   --accent-dark: #0e4f43;
   --accent-soft: #e4f4ef;
@@ -24,7 +25,7 @@
 
 body { margin: 0; }
 * { box-sizing: border-box; }
-h1, h2 { margin: 0; font-family: var(--font); font-weight: 600; line-height: 1.2; }
+h1, h2, h3 { margin: 0; font-family: var(--font); font-weight: 600; line-height: 1.2; }
 h1 { font-size: 40px; letter-spacing: -0.01em; }
 h2 { font-size: 19px; }
 p { margin: 0; }
@@ -38,6 +39,12 @@ a:hover { color: var(--accent-dark); }
 .top { display: flex; flex-wrap: wrap; align-items: center; gap: 12px 32px; padding: 14px 32px; background: var(--surface); border-bottom: 1px solid var(--line); }
 .brand { display: flex; align-items: center; gap: 10px; font: 600 17px var(--font); }
 .new { margin-left: auto; }
+/* The stages of a run, in the header. The one on screen is marked with aria-current. */
+.stages { margin-left: auto; display: flex; flex-wrap: wrap; gap: 6px; }
+.stages button { display: flex; align-items: center; gap: 8px; min-height: 44px; padding: 0 16px; border: 1px solid transparent; border-radius: 22px; background: none; color: var(--accent); font-size: 14px; font-weight: 500; }
+.stages button:disabled { color: var(--muted); }
+.stages button[aria-current] { border-color: var(--accent-line); background: var(--accent-soft); color: var(--accent-dark); font-weight: 600; }
+.stages span { font-size: 12px; font-variant-numeric: tabular-nums; }
 
 button, input, select, textarea { font: inherit; color: inherit; }
 button { cursor: pointer; }
@@ -82,6 +89,7 @@ input, select, textarea { width: 100%; min-height: 44px; padding: 10px 12px; bor
 .card-body { flex: 1; padding: 0 20px 20px; display: flex; flex-direction: column; gap: 14px; }
 .card-body h2 { overflow-wrap: anywhere; }
 .avatar { margin-top: -28px; width: 56px; height: 56px; display: flex; align-items: center; justify-content: center; border: 1px solid var(--line); border-radius: 50%; background: var(--surface); box-shadow: 0 2px 6px rgba(30, 35, 64, 0.08); color: var(--accent); font: 600 18px var(--font); }
+.stats { display: flex; gap: 28px; }
 .stat { display: flex; flex-direction: column; gap: 2px; font-size: 13px; color: var(--muted); }
 .stat strong { font: 600 22px/1 var(--font); color: var(--ink); }
 .card-foot { margin-top: auto; display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px; }

@@ -65,6 +65,11 @@ export function stepsFromMessages(messages: AgentMessage[], earlier: Step[] = []
   return steps
 }
 
+// The proposal step adds no message, so its row is built from the number of use cases. No row when there are none.
+export function proposalSteps(useCases: number, time = ''): Step[] {
+  return useCases ? [{ kind: 'profile', label: 'Use cases', text: `Proposed ${useCases} use cases`, time }] : []
+}
+
 export function hostOf(link: string): string {
   try {
     return new URL(link).host.replace(/^www\./, '')

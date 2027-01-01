@@ -1,12 +1,12 @@
 import { useEffect, useRef, useState } from 'react'
 import * as api from './api.ts'
-import type { ConversationSummary, Decision, ResearchRequest, StreamEvent, ToolCall } from './api.ts'
+import type { ConversationSummary, Decision, ResearchRequest, StreamEvent, ToolCall, UseCase } from './api.ts'
 import Approval from './Approval.tsx'
 import Home from './Home.tsx'
 import Icon, { Logo } from './Icon.tsx'
 import Research from './Research.tsx'
-import type { RunStatus } from './Research.tsx'
-import { describeDecision, stepsFromMessages } from './steps.ts'
+import type { RunStatus, Stage } from './Research.tsx'
+import { describeDecision, proposalSteps, stepsFromMessages } from './steps.ts'
 import type { Step } from './steps.ts'
 
 function idFromAddressBar(): string {
@@ -25,6 +25,9 @@ export default function App() {
   const [organization, setOrganization] = useState('')
   const [sector, setSector] = useState('')
   const [profile, setProfile] = useState('')
+  const [useCases, setUseCases] = useState<UseCase[]>([])
+  // Which part of the run is on screen. The header switches between the two.
+  const [stage, setStage] = useState<Stage>('research')
   const [steps, setSteps] = useState<Step[]>([])
   const [status, setStatus] = useState<RunStatus>('loading')
   const [errorMessage, setErrorMessage] = useState('')
@@ -54,10 +57,13 @@ export default function App() {
     return `${String(Math.floor(seconds / 60)).padStart(2, '0')}:${String(seconds % 60).padStart(2, '0')}`
   }
 
-  function showRun(run: { organization: string; sector: string; profile: string; steps: Step[]; status: RunStatus }) {
+  function showRun(run: { organization: string; sector: string; profile: string; useCases: UseCase[]; steps: Step[]; status: RunStatus }) {
     setOrganization(run.organization)
     setSector(run.sector)
     setProfile(run.profile)
+    setUseCases(run.useCases)
+    // A run that has use cases opens on them: they are its result.
+    setStage(run.useCases.length ? 'use_cases' : 'research')
     setSteps(run.steps)
     setStatus(run.status)
     setErrorMessage('')
@@ -68,8 +74,13 @@ export default function App() {
     if (event.type === 'step') {
       // The decision was already added to the timeline when the button was clicked.
       if (event.node === 'approval') return
-      setSteps((current) => [...current, ...stepsFromMessages(event.messages, current, elapsed())])
+      const proposed = proposalSteps(event.use_cases.length, elapsed())
+      setSteps((current) => [...current, ...stepsFromMessages(event.messages, current, elapsed()), ...proposed])
       if (event.profile) setProfile(event.profile)
+      if (event.use_cases.length) {
+        setUseCases(event.use_cases)
+        setStage('use_cases')
+      }
     } else if (event.type === 'interrupt') {
       setPendingCall(event.tool_call)
       setStatus('waiting')
@@ -86,7 +97,7 @@ export default function App() {
     try {
       const id = await api.startConversation(request)
       startedAt.current = Date.now()
-      showRun({ ...request, profile: '', steps: [], status: 'running' })
+      showRun({ ...request, profile: '', useCases: [], steps: [], status: 'running' })
       setConversationId(id)
       api.streamConversation(id, handleEvent)
     } catch (error) {
@@ -111,13 +122,14 @@ export default function App() {
   // Loads a stored run from the server, including a tool call that is still waiting for a decision.
   async function openConversation(id: string) {
     startedAt.current = 0
-    showRun({ organization: '', sector: '', profile: '', steps: [], status: 'loading' })
+    showRun({ organization: '', sector: '', profile: '', useCases: [], steps: [], status: 'loading' })
     setConversationId(id)
     try {
       const stored = await api.fetchConversation(id)
       const waiting = stored.pending_tool_call !== null
-      const status = waiting ? 'waiting' : stored.profile ? 'ready' : 'unfinished'
-      showRun({ ...stored, steps: stepsFromMessages(stored.messages), status })
+      const status = waiting ? 'waiting' : stored.use_cases.length ? 'ready' : 'unfinished'
+      const steps = [...stepsFromMessages(stored.messages), ...proposalSteps(stored.use_cases.length)]
+      showRun({ ...stored, useCases: stored.use_cases, steps, status })
       setPendingCall(stored.pending_tool_call)
     } catch (error) {
       handleEvent({ type: 'error', message: messageOf(error) })
@@ -136,16 +148,36 @@ export default function App() {
       <header className="top">
         <span className="brand"><Logo />AI Use Case Advisor</span>
         {conversationId ? (
-          // A run that is streaming belongs to this view, so the way back opens when it ends.
-          <button type="button" className="back" disabled={running} onClick={goHome}>
-            <Icon name="back" />All discoveries
-          </button>
+          <>
+            {/* A run that is streaming belongs to this view, so the way back opens when it ends. */}
+            <button type="button" className="back" disabled={running} onClick={goHome}>
+              <Icon name="back" />All discoveries
+            </button>
+            <nav className="stages" aria-label="Run stages">
+              <button type="button" aria-current={stage === 'research' ? 'step' : undefined} onClick={() => setStage('research')}>
+                {useCases.length ? <Icon name="check" /> : <span>1</span>}Research
+              </button>
+              <button type="button" aria-current={stage === 'use_cases' ? 'step' : undefined} disabled={!useCases.length} onClick={() => setStage('use_cases')}>
+                <span>2</span>Use cases
+              </button>
+            </nav>
+          </>
         ) : (
           <a className="button new" href="#new"><Icon name="plus" />New discovery</a>
         )}
       </header>
       {conversationId ? (
-        <Research organization={organization} sector={sector} status={status} errorMessage={errorMessage} steps={steps} profile={profile}>
+        <Research
+          organization={organization}
+          sector={sector}
+          status={status}
+          errorMessage={errorMessage}
+          steps={steps}
+          profile={profile}
+          useCases={useCases}
+          stage={stage}
+          onShowResearch={() => setStage('research')}
+        >
           {/* The key gives each approval request a fresh form, so an earlier edit does not leak into the next one. */}
           {pendingCall && <Approval key={pendingCall.id} toolCall={pendingCall} onDecide={decide} />}
         </Research>

@@ -52,6 +52,28 @@ aside { flex: 1 1 340px; min-width: 0; display: flex; flex-direction: column; ga
 .profile ul, .profile ol { padding-inline-start: 22px; }
 .profile li { margin-top: 4px; }
 
+/* The use cases stage: one card per proposed use case. */
+.use-cases-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 24px; }
+.use-cases-head h2 { font-size: 22px; }
+.use-cases { display: flex; flex-wrap: wrap; align-items: stretch; gap: 24px; }
+.use-case { flex: 1 1 520px; min-width: 0; display: flex; flex-direction: column; gap: 18px; padding: 24px; border: 1px solid var(--line); border-radius: 20px; background: var(--surface); overflow-wrap: anywhere; }
+.use-case-head { display: flex; flex-direction: column; align-items: flex-start; gap: 6px; }
+.use-case-head .meta { font-size: 12px; font-weight: 600; color: var(--accent); text-transform: capitalize; }
+.use-case h3 { font-size: 21px; line-height: 1.25; }
+.fact { display: flex; flex-direction: column; gap: 4px; }
+.fact p { color: var(--ink-soft); line-height: 1.55; }
+.label { font-size: 13px; font-weight: 600; color: var(--ink); }
+.scores { display: flex; flex-wrap: wrap; gap: 16px 24px; }
+.score { flex: 1 1 230px; min-width: 0; display: flex; flex-direction: column; gap: 6px; font-size: 14px; color: var(--muted); }
+.score-head { display: flex; align-items: center; gap: 10px; color: var(--ink); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.score-head .label { width: 78px; }
+/* Five segments. The bar gives way when the card is narrow, so the score stays on the line. */
+.bar { flex: 1; max-width: 147px; display: flex; gap: 3px; }
+.bar i { flex: 1; height: 10px; background: var(--track); }
+.bar.value .on { background: var(--accent); }
+.bar.feasibility .on { background: var(--ink); }
+.use-case-sources { display: flex; flex-direction: column; align-items: flex-start; gap: 4px; font-size: 14px; }
+
 /* The approval panel. It shows only when the approval step is switched on in the backend. */
 .approval { border-color: var(--amber); }
 .approval textarea { font: 13px ui-monospace, monospace; }
