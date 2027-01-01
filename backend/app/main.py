@@ -79,7 +79,8 @@ def describe_run(conversation_id: str) -> dict:
     # "waiting": paused for the review. A run that ended before its pack, as every run of an earlier version
     # did, is "unfinished".
     status = "ready" if state.values.get("discovery_pack") else "waiting" if state.interrupts else "unfinished"
-    searches = sum(len(getattr(message, "tool_calls", [])) for message in state.values.get("messages", []))
+    calls = [call for message in state.values.get("messages", []) for call in getattr(message, "tool_calls", [])]
+    searches = sum(call["name"] == "search_web" for call in calls)
     return {"sector": state.values.get("sector", ""), "status": status, "searches": searches, "use_cases": use_cases}
 
 

@@ -9,16 +9,17 @@ use cases worth discussing, add notes, and the agent writes the discovery pack f
 with an agenda, one block per use case (a hypothesis with its source, three questions, three data
 items, one metric) and a proof of value plan.
 
-- **Agent**: a LangGraph graph with an intake step, a research loop (one LLM node and one web
-  search tool), a limit on the number of search rounds, a system prompt with the agent's rules,
-  a step that proposes scored AI use cases as structured output, a pause for the user
-  review, and a step that writes the discovery pack.
+- **Agent**: a LangGraph graph with an intake step, a research loop (one LLM node with two tools:
+  search the web, and open a page), a limit on the number of research rounds, a system prompt with
+  the agent's rules, a step that proposes scored AI use cases as structured output, a pause for
+  the user review, and a step that writes the discovery pack.
 - **Backend**: a FastAPI app that stores the runs and streams the agent steps to the browser.
 - **Frontend**: one React page with two views: the list of discoveries with a card that opens the
   form for a new one and a delete button on each run, and the view of one run. A run has three
-  stages, chosen in the header: the research (live timeline, pages found, profile), your review
-  (the proposed use cases as cards, with a tick box and a note field while the run waits) and
-  the discovery pack. The views also fit a phone screen.
+  stages, chosen in the header: the research (live timeline, profile, and the pages found, with
+  the ones that are linked to listed first), your review (the proposed use cases as cards, with a
+  tick box and a note field while the run waits) and the discovery pack. The views also fit a
+  phone screen.
 
 ## How it works
 
@@ -30,30 +31,33 @@ propose_use_cases -> human_review (the run pauses) -> build_discovery_pack -> EN
 
 1. **intake** turns the form into the request. Only the organization is required; sector, notes
    and language are optional.
-2. **research** calls the LLM. It either asks for web searches or writes the profile.
-3. **tools** runs the searches. Each result has a title, a link and a snippet.
-4. After 5 rounds the LLM is called without the search tool, so it writes the profile from what
-   it has.
-5. **propose_use_cases** reads the research (the request, every search result and the profile)
-   and returns 5 to 8 AI use cases as structured output. Each has a title, the problem, an
-   approach (predictive, generative or agentic), the data needed, a value score and a feasibility
-   score from 1 to 5 with a reason each, and source links. A link that no search returned is
-   removed.
+2. **research** calls the LLM. It asks for web searches, asks to open a page, or writes the
+   profile.
+3. **tools** runs the searches and opens the pages. A search result has a title, a link and a
+   snippet. An opened page comes back as its text, cut to 6,000 characters. A search that fails
+   is tried again, three times in all.
+4. After 5 rounds the LLM is called without the tools, so it writes the profile from what it has.
+5. **propose_use_cases** reads the research (the request, every search result, every opened page
+   and the profile) and returns 5 to 8 AI use cases as structured output. Each has a title, the
+   problem, an approach (predictive, generative or agentic), the data needed, a value score and a
+   feasibility score from 1 to 5 with a reason each, and source links. A link that is neither a
+   search result nor an opened page is removed.
 6. **human_review** pauses the run. The user keeps the use cases worth discussing and can
    add a note to each and one overall note. The run continues with that answer.
 7. **build_discovery_pack** reads the research, the kept use cases and the notes, and returns the
-   discovery pack as structured output. The pack is built around the use cases and covers three
-   at most: the kept ones with the highest value, then the highest feasibility. The other kept
-   ones are listed as parked. Each covered use case gets one block: a hypothesis with the page
-   it rests on, three questions, each tagged with who should answer it (business owner, data
-   owner, IT or security), three data items and one metric. Around the blocks: an agenda with
-   minutes, and a proof of value plan (the use case to prove first and why, scope, duration,
-   risks). The limits (three blocks, three questions, three data items) are part of the Pydantic
-   model. A source that no search returned is emptied, and a block for a use case that is not
-   covered is removed.
+   discovery pack as structured output. The pack is built around the use cases and covers three at
+   most: the first three the consultant ticked. The other kept ones are listed as parked. Each
+   covered use case gets one block: a hypothesis with the page it rests on, three questions, each
+   tagged with who should answer it (business owner, data owner, IT or security), three data items
+   and one metric. Around the blocks: an agenda with minutes, and a proof of value plan (the use
+   case to prove first and why, scope, duration, risks). The limits (three blocks, three
+   questions, three data items) are part of the Pydantic model. A source that no search returned
+   is emptied, and a block for a use case that is not covered is removed. A first proof for a use
+   case that is not covered is refused, and the pack is asked again.
 
-The rules in the system prompt: start with the organization's own website, use only what the
-search results say, give a source link for every fact, mark anything else as an assumption,
+The rules in the system prompt: start with the organization's own website, open a page when its
+snippet is not enough, use only what the search results and the opened pages say, give a source
+link for every fact, mark anything else as an assumption,
 treat the consultant's notes as guidance and not as facts, and write in the chosen language.
 The pack has one more: never invent a number, and start an estimate with "Assumption:".
 
@@ -90,7 +94,8 @@ make dev
 This starts the backend on http://localhost:8000 and the frontend on http://localhost:5173.
 Open the frontend, press "New discovery", type an organization and press "Start research".
 When the use cases are proposed the run waits: tick the ones to keep, add notes if you like, and
-press "Generate discovery pack".
+press "Generate discovery pack". The first three you tick go into the pack; each card says
+"In the pack" or "Parked".
 Press Ctrl+C to stop both.
 
 The agent also runs from the command line, without the backend or the frontend. At the pause it
@@ -135,7 +140,7 @@ backend/app/
   use_cases.py      the use case model, the proposal prompt and the step that proposes use cases
   discovery_pack.py the pack models with their limits, the pack prompt, the review pause, the pack step
   state.py          state types
-  tools.py          the web search tool, and the one function that knows the search provider
+  tools.py          the two tools (search the web, open a page) and the two functions that know the provider
   llm.py            get_llm(), the one place that picks the LLM provider
   conversations.py  the list of runs (titles and dates)
   config.py         settings read from .env
@@ -157,26 +162,20 @@ frontend/src/
 
 ## Known limits
 
-- A failed search ends the run with an error. There is no retry.
-- The agent only searches: it sees the title, link and snippet of each result and does not open
-  the pages.
-- An answer of the LLM that does not fit the use case model ends the run with an error. The
-  profile is kept. There is no retry.
+- A search that fails is tried three times, with a growing wait. After the third failure the run
+  ends with the error.
+- The agent opens only the pages it chooses, three at most by its instructions, and reads the
+  first 6,000 characters of each. A page that cannot be read is skipped.
+- An answer of the LLM that does not fit the use case model or the pack model, also one that
+  breaks a limit of the pack, is asked again, three times in all. After the third the run ends
+  with the error. What was stored before is kept (the profile, the review), but a run that failed
+  after the review cannot be resumed a second time.
 - The prompt asks for 5 to 8 use cases. The number that comes back is not checked.
 - A source link of a use case is compared with the search results as text, so a link the LLM
   rewrote is removed with the invented ones. A use case can end with no source.
-- "Pages found" lists every search result, not only the ones the profile cites.
-- A run stored by version 0.2.0 or 0.3.0 ended before the review. It is listed as "Not finished",
-  still opens, and cannot be continued.
 - The review is final: the selection cannot be changed once the pack is written.
 - The ticks and notes of a review in progress live in the browser. A reload before "Generate
   discovery pack" clears them.
-- An answer of the LLM that does not fit the pack model, also one that breaks a limit, ends the
-  run with an error. The review is kept, but the run cannot be resumed a second time.
-- The pack names the use case to prove first by its id. That id is not checked against the
-  covered ones.
-- The three covered use cases are chosen by their scores, not by the consultant. To cover a
-  different one, keep fewer.
 - The stage on screen is not part of the address. A reload opens the latest result of the run:
   the pack, else the review, else the research.
 - A run that is deleted while it is still streaming in another window stores its remaining steps
@@ -185,7 +184,5 @@ frontend/src/
   live view: the run then shows as "Not finished".
 - The times in the timeline are measured in the browser and are not stored, so a reopened run
   shows none.
-- The font (Google Sans Flex) is loaded from Google Fonts. Without a connection the frontend uses
-  the system sans-serif font.
 - No authentication: everyone who can open the frontend sees every run. This is for local
   development only.

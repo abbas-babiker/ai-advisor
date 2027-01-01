@@ -53,22 +53,22 @@ def test_a_source_that_no_search_returned_is_emptied():
     assert graph.get_state(CONFIG).values["discovery_pack"]["use_cases"][0]["source"] == ""
 
 
-def test_the_pack_covers_the_three_kept_use_cases_with_the_highest_value_and_parks_the_rest():
-    values = {"Low": 2, "Top": 5, "Second": 4, "Third": 3}
-    proposals = [{**USE_CASE, "title": title, "value_score": value} for title, value in values.items()]
+def test_the_pack_covers_the_first_three_in_the_order_of_the_review_and_parks_the_rest():
+    proposals = [{**USE_CASE, "title": title} for title in ("First", "Second", "Third", "Fourth")]
     llm = FakeLLM(responses=[AIMessage("Profile.")], proposals=proposals)
     graph = build_graph(llm, InMemorySaver())
     graph.invoke(RESEARCH_INPUT, CONFIG)
 
-    graph.invoke(Command(resume={**REVIEW, "selected_ids": ["uc-1", "uc-2", "uc-3", "uc-4"]}), CONFIG)
+    # The consultant ticked the fourth one first. "uc-4" is sent twice and counts once.
+    graph.invoke(Command(resume={**REVIEW, "selected_ids": ["uc-4", "uc-1", "uc-3", "uc-2", "uc-4"]}), CONFIG)
 
     request = llm.pack_requests[0][-1].content
-    assert all(f'"title": "{title}"' in request for title in ("Top", "Second", "Third"))
-    assert '"title": "Low"' not in request
+    covered = [request.index(f'"title": "{title}"') for title in ("Fourth", "First", "Third")]
+    assert covered == sorted(covered)
+    assert '"title": "Second"' not in request
     pack = graph.get_state(CONFIG).values["discovery_pack"]
-    assert pack["parked_ids"] == ["uc-1"]
-    # The fake model wrote its block for "uc-1", which is parked here: a parked use case gets no block.
-    assert pack["use_cases"] == []
+    assert pack["parked_ids"] == ["uc-2"]
+    assert [block["use_case_id"] for block in pack["use_cases"]] == ["uc-1"]
 
 
 def test_the_limits_of_the_pack_are_part_of_the_model():
@@ -77,6 +77,43 @@ def test_the_limits_of_the_pack_are_part_of_the_model():
     for blocks in ([four_questions], [two_data_items], [BLOCK] * 4, []):
         with pytest.raises(ValidationError):
             DiscoveryPack(**{**PACK, "use_cases": blocks})
+
+
+def test_a_pack_that_breaks_a_limit_is_asked_again():
+    no_blocks = {**PACK, "use_cases": []}
+    llm = FakeLLM(responses=search_then_profile(), packs=[no_blocks, PACK])
+    graph = build_graph(llm, InMemorySaver())
+    graph.invoke(RESEARCH_INPUT, CONFIG)
+
+    graph.invoke(Command(resume=REVIEW), CONFIG)
+
+    assert len(llm.pack_requests) == 2
+    assert graph.get_state(CONFIG).values["discovery_pack"]["use_cases"] == [BLOCK]
+
+
+def test_a_pack_that_never_fits_ends_the_run_after_three_attempts():
+    llm = FakeLLM(responses=[AIMessage("Profile.")], packs=[{**PACK, "use_cases": []}])
+    graph = build_graph(llm, InMemorySaver())
+    graph.invoke(RESEARCH_INPUT, CONFIG)
+
+    with pytest.raises(ValidationError):
+        graph.invoke(Command(resume=REVIEW), CONFIG)
+
+    assert len(llm.pack_requests) == 3
+    # The review is kept: only the pack step failed.
+    assert graph.get_state(CONFIG).values["selected_ids"] == ["uc-1"]
+
+
+def test_a_first_proof_for_a_use_case_that_is_not_covered_is_asked_again_and_then_refused():
+    wrong_first_proof = {**PACK, "proof_of_value_plan": {**PACK["proof_of_value_plan"], "use_case_id": "uc-9"}}
+    llm = FakeLLM(responses=[AIMessage("Profile.")], packs=[wrong_first_proof])
+    graph = build_graph(llm, InMemorySaver())
+    graph.invoke(RESEARCH_INPUT, CONFIG)
+
+    with pytest.raises(ValueError, match="uc-9"):
+        graph.invoke(Command(resume=REVIEW), CONFIG)
+
+    assert len(llm.pack_requests) == 3
 
 
 def test_the_pack_request_holds_the_research_the_kept_use_cases_and_the_notes():

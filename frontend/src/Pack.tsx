@@ -20,7 +20,7 @@ export default function Pack({ pack, useCases, steps }: Props) {
     <main className="page pack">
       <div className="use-cases-head">
         <h2>Discovery pack</h2>
-        <span className="meta">Built from the use cases you kept and your notes. It covers three at most.</span>
+        <span className="meta">Built from the use cases you kept and your notes. It covers the first three you kept.</span>
       </div>
       <section className="panel">
         <div className="panel-head">
