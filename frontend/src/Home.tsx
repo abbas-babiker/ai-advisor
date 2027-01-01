@@ -27,7 +27,7 @@ const SECTORS = [
 
 // What a card says for each status of a run: the text of the pill and of the link that opens it.
 const STATUS_TEXT = {
-  ready: { pill: 'Profile ready', open: 'Open profile' },
+  ready: { pill: 'Use cases ready', open: 'Open use cases' },
   waiting: { pill: 'Waiting for you', open: 'Review' },
   unfinished: { pill: 'Not finished', open: 'Open' },
 }
@@ -69,7 +69,7 @@ function NewDiscovery({ busy, error, onStart }: Pick<Props, 'busy' | 'error' | '
         <span className="plus"><Icon name="plus" size={18} /></span>
         <h2>New discovery</h2>
       </div>
-      <p>Name the organization. The agent researches it on the web and writes a sourced profile.</p>
+      <p>Name the organization. The agent researches it on the web, writes a sourced profile and proposes AI use cases.</p>
       <label className="field">
         Organization
         <input value={request.organization} placeholder="Organization name" autoComplete="off" onChange={(event) => change('organization', event.target.value)} />
@@ -84,7 +84,7 @@ function NewDiscovery({ busy, error, onStart }: Pick<Props, 'busy' | 'error' | '
         <textarea rows={2} value={request.notes} placeholder="What should the research focus on?" onChange={(event) => change('notes', event.target.value)} />
       </label>
       <label className="field">
-        Language of the profile (optional)
+        Output language (optional)
         <select value={request.language} onChange={(event) => change('language', event.target.value)}>
           <option>English</option>
           <option>Arabic</option>
@@ -107,7 +107,7 @@ export default function Home({ conversations, busy, error, onStart, onOpen }: Pr
       <div className="intro">
         <span className="meta">{today}</span>
         <h1>Your discoveries</h1>
-        <p>One block per organization you are preparing to meet. Open one to follow the research and read its profile.</p>
+        <p>One block per organization you are preparing to meet. Open one to follow the research and read its use cases.</p>
       </div>
       <div className="grid">
         <NewDiscovery busy={busy} error={error} onStart={onStart} />
@@ -120,9 +120,15 @@ export default function Home({ conversations, busy, error, onStart, onOpen }: Pr
                 <h2>{conversation.title}</h2>
                 <span className="meta">{formatDate(conversation.created_at)}</span>
               </div>
-              <div className="stat">
-                <strong>{conversation.searches}</strong>
-                <span>searches</span>
+              <div className="stats">
+                <div className="stat">
+                  <strong>{conversation.use_cases}</strong>
+                  <span>use cases</span>
+                </div>
+                <div className="stat">
+                  <strong>{conversation.searches}</strong>
+                  <span>searches</span>
+                </div>
               </div>
               <div className="card-foot">
                 <span className={`pill ${conversation.status}`}>
