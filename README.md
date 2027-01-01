@@ -3,14 +3,17 @@
 An AI agent that prepares a consultant for a first discovery session with an organization.
 
 **This version (0.2.0)**: enter an organization, watch the agent search the web, and get a short
-profile in which every fact links to its source.
+profile in which every fact links to its source, followed by 5 to 8 AI use cases, each scored on
+business value and feasibility and linked to its sources.
 
 - **Agent**: a LangGraph graph with an intake step, a research loop (one LLM node and one web
   search tool), a limit on the number of search rounds, a system prompt with the agent's rules,
   and a step that proposes scored AI use cases as structured output.
 - **Backend**: a FastAPI app that stores the runs and streams the agent steps to the browser.
-- **Frontend**: one React page with two views: the list of discoveries with the form that starts
-  a new one, and the research view with the live timeline, the pages found and the profile.
+- **Frontend**: one React page with two views: the list of discoveries with a card that opens the
+  form for a new one and a delete button on each run, and the view of one run. A run has two stages, chosen in the header: the research
+  (live timeline, pages found, profile) and the proposed use cases as cards. The views also fit
+  a phone screen.
 
 ## How it works
 
@@ -70,7 +73,7 @@ make dev
 ```
 
 This starts the backend on http://localhost:8000 and the page on http://localhost:5173.
-Open the page, type an organization and press "Start research".
+Open the page, press "New discovery", type an organization and press "Start research".
 Press Ctrl+C to stop both.
 
 The agent also runs from the command line, without the backend or the page:
@@ -94,6 +97,7 @@ The tests use a fake LLM and a fake search, so they need no `.env` and no API ke
 | `POST /conversations` | Starts a run. Body: `{"organization": "...", "sector": "", "notes": "", "language": "English"}`. Only `organization` is required. `language` is `English` (the default) or `Arabic`. Returns `{"conversation_id": "..."}`. |
 | `GET /conversations` | Lists the runs, newest first, with title, date, sector, status, number of searches and number of use cases. A run is `ready` when it has use cases. |
 | `GET /conversations/{id}` | Returns the organization, the sector, the profile, the use cases and the stored messages. |
+| `DELETE /conversations/{id}` | Deletes a run for good: its entry in the list and everything stored for it. Answers 204, or 404 for an unknown run. |
 | `GET /conversations/{id}/stream` | Streams the steps as server-sent events until the agent finishes or pauses. |
 | `POST /conversations/{id}/resume` | Sends the decision for a waiting tool call. Only used when the approval step is switched on. |
 
@@ -118,15 +122,16 @@ backend/app/
   config.py         settings read from .env
 backend/tests/
 frontend/src/
-  App.tsx           the page: state, event handling and the header
-  Home.tsx          the list of discoveries and the form that starts one
-  Research.tsx      one run: status, timeline, pages found and profile
+  App.tsx           the page: state, event handling, the header and the stage navigation
+  Home.tsx          the list of discoveries and the dialog with the form that starts one
+  Research.tsx      one run: status and counters, and the research stage (timeline, pages found, profile)
+  UseCases.tsx      the use cases stage: one card per proposed use case
   Approval.tsx      the Approve / Edit / Reject panel (only with the approval step on)
   Icon.tsx          the icons and the logo
   steps.ts          turns the agent's messages into timeline rows
   api.ts            the calls to the backend
   styles.css        colours, fonts and shared parts
-  research.css      the research view
+  research.css      the view of one run: research stage and use case cards
 ```
 
 ## Known limits
@@ -140,6 +145,12 @@ frontend/src/
 - A source link of a use case is compared with the search results as text, so a link the LLM
   rewrote is removed with the invented ones. A use case can end with no source.
 - "Pages found" lists every search result, not only the ones the profile cites.
+- A run stored by version 0.2.0 has a profile and no use cases. It is listed as "Not finished"
+  and still opens.
+- The stage on screen is not part of the address. A reload opens the use cases when the run has
+  them, and the research otherwise.
+- A run that is deleted while it is still streaming in another window stores its remaining steps
+  again. They stay in the database without an entry in the list.
 - While a run is streaming you cannot go back to the list. A page reload during a run loses the
   live view: the run then shows as "Not finished".
 - The times in the timeline are measured in the browser and are not stored, so a reopened run
