@@ -24,16 +24,23 @@ USE_CASE = {
     "feasibility_reason": "The data exists.",
     "sources": ["https://example.com/cats", "https://invented.example/page"],
 }
+# The block of one use case in the pack. Its source is the link a search for "cats" returns.
+BLOCK = {
+    "use_case_id": "uc-1",
+    "hypothesis": "Forecasts would cut the days out of stock for the planners.",
+    "source": "https://example.com/cats",
+    "questions": [
+        {"stakeholder": "business owner", "question": "What does a day out of stock cost?"},
+        {"stakeholder": "data owner", "question": "Where is the sales history kept?"},
+        {"stakeholder": "IT", "question": "Which system places the orders?"},
+    ],
+    "data_items": ["Two years of sales history", "Stock levels per day", "Supplier lead times"],
+    "metric": "Days out of stock",
+}
 # The pack the fake model writes. "uc-9" is a use case that was never proposed.
 PACK = {
     "agenda": [{"minutes": 60, "topic": "The use cases", "goal": "Pick one to prove."}],
-    "why_build_it": [
-        {"use_case_id": "uc-1", "benefits": ["Planners order the right stock."]},
-        {"use_case_id": "uc-9", "benefits": ["A benefit of a use case nobody kept."]},
-    ],
-    "questions": [{"stakeholder": "data owner", "questions": ["Where is the sales history kept?"]}],
-    "data_checklist": ["Two years of sales history"],
-    "success_metrics": [{"use_case_id": "uc-1", "metric": "Days out of stock"}, {"use_case_id": "uc-9", "metric": "None"}],
+    "use_cases": [BLOCK, {**BLOCK, "use_case_id": "uc-9"}],
     "proof_of_value_plan": {
         "use_case_id": "uc-1",
         "reason": "The data exists.",
