@@ -1,4 +1,5 @@
-import { useState } from 'react'
+import { useRef, useState } from 'react'
+import type { FormEvent } from 'react'
 import type { ConversationSummary, ResearchRequest } from './api.ts'
 import Icon from './Icon.tsx'
 
@@ -25,12 +26,8 @@ const SECTORS = [
   'Utilities',
 ]
 
-// What a card says for each status of a run: the text of the pill and of the link that opens it.
-const STATUS_TEXT = {
-  ready: { pill: 'Use cases ready', open: 'Open use cases' },
-  waiting: { pill: 'Waiting for you', open: 'Review' },
-  unfinished: { pill: 'Not finished', open: 'Open' },
-}
+// What the pill of a card says for each status of a run.
+const STATUS_TEXT = { ready: 'Use cases ready', waiting: 'Waiting for you', unfinished: 'Not finished' }
 
 type Props = {
   conversations: ConversationSummary[]
@@ -55,47 +52,61 @@ function NewDiscovery({ busy, error, onStart }: Pick<Props, 'busy' | 'error' | '
   const [request, setRequest] = useState<ResearchRequest>({ organization: '', sector: '', notes: '', language: 'English' })
   const change = (field: keyof ResearchRequest, value: string) => setRequest({ ...request, [field]: value })
   const canStart = !busy && request.organization.trim() !== ''
+  // The form lives in a dialog, so the card that opens it is as tall as the cards of the runs.
+  const dialog = useRef<HTMLDialogElement>(null)
+
+  function open() {
+    dialog.current?.showModal()
+    dialog.current?.querySelector('input')?.focus()
+  }
+
+  function submit(event: FormEvent) {
+    event.preventDefault()
+    if (canStart) onStart(request)
+  }
 
   return (
-    <form
-      id="new"
-      className="card-new"
-      onSubmit={(event) => {
-        event.preventDefault()
-        if (canStart) onStart(request)
-      }}
-    >
-      <div className="card-new-title">
+    <>
+      <button type="button" className="card-new" onClick={open}>
         <span className="plus"><Icon name="plus" size={18} /></span>
-        <h2>New discovery</h2>
-      </div>
-      <p>Name the organization. The agent researches it on the web, writes a sourced profile and proposes AI use cases.</p>
-      <label className="field">
-        Organization
-        <input value={request.organization} placeholder="Organization name" autoComplete="off" onChange={(event) => change('organization', event.target.value)} />
-      </label>
-      <label className="field">
-        Sector (optional)
-        <input value={request.sector} placeholder="Choose or type a sector" list="sectors" onChange={(event) => change('sector', event.target.value)} />
-        <datalist id="sectors">{SECTORS.map((sector) => <option key={sector} value={sector} />)}</datalist>
-      </label>
-      <label className="field">
-        Notes for the agent (optional)
-        <textarea rows={2} value={request.notes} placeholder="What should the research focus on?" onChange={(event) => change('notes', event.target.value)} />
-      </label>
-      <label className="field">
-        Output language (optional)
-        <select value={request.language} onChange={(event) => change('language', event.target.value)}>
-          <option>English</option>
-          <option>Arabic</option>
-        </select>
-      </label>
-      {error && <p className="error" role="alert">{error}</p>}
-      <button className="button accent" disabled={!canStart}>
-        {busy ? 'Starting…' : 'Start research'}
-        <Icon name="arrow" size={16} />
+        <strong>New discovery</strong>
+        <span>Name the organization. The agent researches it on the web, writes a sourced profile and proposes AI use cases.</span>
       </button>
-    </form>
+      {/* A modal dialog of the browser: it keeps the focus inside and closes with Escape. */}
+      <dialog ref={dialog} className="modal" aria-labelledby="new-discovery">
+        <form onSubmit={submit}>
+          <div className="modal-head">
+            <h2 id="new-discovery">New discovery</h2>
+            <button type="button" className="back" onClick={() => dialog.current?.close()}>Close</button>
+          </div>
+          <label className="field">
+            Organization
+            <input value={request.organization} placeholder="Organization name" autoComplete="off" onChange={(event) => change('organization', event.target.value)} />
+          </label>
+          <label className="field">
+            Sector (optional)
+            <input value={request.sector} placeholder="Choose or type a sector" list="sectors" onChange={(event) => change('sector', event.target.value)} />
+            <datalist id="sectors">{SECTORS.map((sector) => <option key={sector} value={sector} />)}</datalist>
+          </label>
+          <label className="field">
+            Notes for the agent (optional)
+            <textarea rows={2} value={request.notes} placeholder="What should the research focus on?" onChange={(event) => change('notes', event.target.value)} />
+          </label>
+          <label className="field">
+            Output language (optional)
+            <select value={request.language} onChange={(event) => change('language', event.target.value)}>
+              <option>English</option>
+              <option>Arabic</option>
+            </select>
+          </label>
+          {error && <p className="error" role="alert">{error}</p>}
+          <button className="button accent" disabled={!canStart}>
+            {busy ? 'Starting…' : 'Start research'}
+            <Icon name="arrow" size={16} />
+          </button>
+        </form>
+      </dialog>
+    </>
   )
 }
 
@@ -117,7 +128,12 @@ export default function Home({ conversations, busy, error, onStart, onOpen }: Pr
             <div className="card-body">
               <span className="avatar" aria-hidden="true">{initials(conversation.title)}</span>
               <div>
-                <h2>{conversation.title}</h2>
+                {/* The title is the button. Its ::after covers the card, so a click or tap anywhere opens the run. */}
+                <h2>
+                  <button type="button" className="card-open" onClick={() => onOpen(conversation.conversation_id)}>
+                    {conversation.title}
+                  </button>
+                </h2>
                 <span className="meta">{formatDate(conversation.created_at)}</span>
               </div>
               <div className="stats">
@@ -130,15 +146,10 @@ export default function Home({ conversations, busy, error, onStart, onOpen }: Pr
                   <span>searches</span>
                 </div>
               </div>
-              <div className="card-foot">
-                <span className={`pill ${conversation.status}`}>
-                  {conversation.status === 'ready' && <Icon name="check" size={12} />}
-                  {STATUS_TEXT[conversation.status].pill}
-                </span>
-                <button type="button" className="link" onClick={() => onOpen(conversation.conversation_id)}>
-                  {STATUS_TEXT[conversation.status].open}
-                </button>
-              </div>
+              <span className={`pill ${conversation.status}`}>
+                {conversation.status === 'ready' && <Icon name="check" size={12} />}
+                {STATUS_TEXT[conversation.status]}
+              </span>
             </div>
           </article>
         ))}

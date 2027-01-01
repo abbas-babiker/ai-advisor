@@ -147,7 +147,7 @@ export default function App() {
     <div className="app">
       <header className="top">
         <span className="brand"><Logo />AI Use Case Advisor</span>
-        {conversationId ? (
+        {conversationId && (
           <>
             {/* A run that is streaming belongs to this view, so the way back opens when it ends. */}
             <button type="button" className="back" disabled={running} onClick={goHome}>
@@ -162,8 +162,6 @@ export default function App() {
               </button>
             </nav>
           </>
-        ) : (
-          <a className="button new" href="#new"><Icon name="plus" />New discovery</a>
         )}
       </header>
       {conversationId ? (
