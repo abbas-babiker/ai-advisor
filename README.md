@@ -3,14 +3,16 @@
 An AI agent that prepares a consultant for a first discovery session with an organization.
 
 **This version (0.2.0)**: enter an organization, watch the agent search the web, and get a short
-profile in which every fact links to its source.
+profile in which every fact links to its source, followed by 5 to 8 AI use cases, each scored on
+business value and feasibility and linked to its sources.
 
 - **Agent**: a LangGraph graph with an intake step, a research loop (one LLM node and one web
   search tool), a limit on the number of search rounds, a system prompt with the agent's rules,
   and a step that proposes scored AI use cases as structured output.
 - **Backend**: a FastAPI app that stores the runs and streams the agent steps to the browser.
 - **Frontend**: one React page with two views: the list of discoveries with the form that starts
-  a new one, and the research view with the live timeline, the pages found and the profile.
+  a new one, and the view of one run. A run has two stages, chosen in the header: the research
+  (live timeline, pages found, profile) and the proposed use cases as cards.
 
 ## How it works
 
@@ -118,15 +120,16 @@ backend/app/
   config.py         settings read from .env
 backend/tests/
 frontend/src/
-  App.tsx           the page: state, event handling and the header
+  App.tsx           the page: state, event handling, the header and the stage navigation
   Home.tsx          the list of discoveries and the form that starts one
-  Research.tsx      one run: status, timeline, pages found and profile
+  Research.tsx      one run: status and counters, and the research stage (timeline, pages found, profile)
+  UseCases.tsx      the use cases stage: one card per proposed use case
   Approval.tsx      the Approve / Edit / Reject panel (only with the approval step on)
   Icon.tsx          the icons and the logo
   steps.ts          turns the agent's messages into timeline rows
   api.ts            the calls to the backend
   styles.css        colours, fonts and shared parts
-  research.css      the research view
+  research.css      the view of one run: research stage and use case cards
 ```
 
 ## Known limits
@@ -140,6 +143,10 @@ frontend/src/
 - A source link of a use case is compared with the search results as text, so a link the LLM
   rewrote is removed with the invented ones. A use case can end with no source.
 - "Pages found" lists every search result, not only the ones the profile cites.
+- A run stored by version 0.2.0 has a profile and no use cases. It is listed as "Not finished"
+  and still opens.
+- The stage on screen is not part of the address. A reload opens the use cases when the run has
+  them, and the research otherwise.
 - While a run is streaming you cannot go back to the list. A page reload during a run loses the
   live view: the run then shows as "Not finished".
 - The times in the timeline are measured in the browser and are not stored, so a reopened run
