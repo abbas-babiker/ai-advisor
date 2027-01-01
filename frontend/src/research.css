@@ -75,6 +75,39 @@ aside { flex: 1 1 340px; min-width: 0; display: flex; flex-direction: column; ga
 .use-case-sources { display: flex; flex-direction: column; align-items: flex-start; gap: 4px; font-size: 14px; }
 
 
+/* The review: the amber band, the tick box of a card, and the button that sends the review. */
+.review-band, .review-foot { flex-direction: row; flex-wrap: wrap; align-items: flex-end; gap: 20px 40px; }
+.review-band { display: flex; align-items: center; padding: 24px 28px; border: 1px solid var(--amber-line); border-radius: 20px; background: var(--amber-soft); }
+.review-band > div:first-child, .review-foot > .field { flex: 999 1 420px; min-width: 0; }
+.review-band > div:first-child { display: flex; flex-direction: column; gap: 8px; }
+.review-band h2 { font-size: 26px; }
+.generate { flex: 1 1 260px; display: flex; flex-direction: column; gap: 8px; }
+.generate .button { min-height: 52px; font-size: 16px; }
+.use-cases-head .actions { margin-left: auto; }
+.use-case-top { display: flex; align-items: flex-start; gap: 16px; }
+.tick { width: 44px; height: 44px; flex-shrink: 0; display: flex; align-items: center; justify-content: center; border: 2px solid var(--control); border-radius: 12px; background: var(--surface); color: #fff; }
+.tick[aria-pressed='true'] { border-color: var(--accent); background: var(--accent); }
+.use-case.kept { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent); }
+
+/* The discovery pack: one panel per section. */
+.page.pack { max-width: 960px; }
+.pack h3 { font-size: 16px; }
+.pack ul { margin: 0; padding-inline-start: 20px; display: flex; flex-direction: column; gap: 6px; }
+.pack-group { display: flex; flex-direction: column; gap: 8px; overflow-wrap: anywhere; }
+.pack .questions { padding: 0; list-style: none; gap: 10px; }
+.questions li { display: flex; flex-wrap: wrap; align-items: baseline; gap: 6px 10px; }
+.questions .chip { flex-shrink: 0; background: var(--accent-soft); color: var(--accent-dark); }
+.questions .chip::first-letter { text-transform: uppercase; }
+.agenda { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 14px; }
+.agenda li { display: flex; gap: 16px; }
+.agenda div { display: flex; flex-direction: column; overflow-wrap: anywhere; }
+.minutes { width: 60px; flex-shrink: 0; font-weight: 600; color: var(--accent); font-variant-numeric: tabular-nums; }
+.table-scroll { overflow-x: auto; }
+.metrics { width: 100%; border-collapse: collapse; font-size: 14px; }
+.metrics th, .metrics td { padding: 10px 12px; border-bottom: 1px solid var(--line); text-align: start; vertical-align: top; }
+.metrics th { font-size: 13px; color: var(--muted); }
+.open { color: var(--muted); white-space: nowrap; }
+
 /* Phones. The time column of the timeline is dropped: the row needs the width for its text. */
 @media (max-width: 600px) {
   .hero { padding: 20px 16px; }

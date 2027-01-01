@@ -12,9 +12,10 @@ business value and feasibility and linked to its sources.
   review, and a step that writes the discovery pack.
 - **Backend**: a FastAPI app that stores the runs and streams the agent steps to the browser.
 - **Frontend**: one React page with two views: the list of discoveries with a card that opens the
-  form for a new one and a delete button on each run, and the view of one run. A run has two
-  stages, chosen in the header: the research (live timeline, pages found, profile) and the
-  proposed use cases as cards. The views also fit a phone screen.
+  form for a new one and a delete button on each run, and the view of one run. A run has three
+  stages, chosen in the header: the research (live timeline, pages found, profile), your review
+  (the proposed use cases as cards, with a tick box and a note field while the run waits) and
+  the discovery pack. The views also fit a phone screen.
 
 ## How it works
 
@@ -38,11 +39,15 @@ propose_use_cases -> human_review (the run pauses) -> build_discovery_pack -> EN
 6. **human_review** pauses the run. The user keeps the use cases worth discussing and can
    add a note to each and one overall note. The run continues with that answer.
 7. **build_discovery_pack** reads the research, the kept use cases and the notes, and returns the
-   discovery pack as structured output: an agenda with minutes, "why build it" (2 to 3 benefits
-   per kept use case, each resting on a fact from the research), questions for the business
-   owner, the data owner, IT and security, a data checklist, one success metric per kept use
-   case, and a proof of value plan (the use case to prove first and why, scope, duration, risks).
-   An entry for a use case that was not kept is removed.
+   discovery pack as structured output. The pack is built around the use cases and covers three
+   at most: the kept ones with the highest value, then the highest feasibility. The other kept
+   ones are listed as parked. Each covered use case gets one block: a hypothesis with the page
+   it rests on, three questions, each tagged with who should answer it (business owner, data
+   owner, IT or security), three data items and one metric. Around the blocks: an agenda with
+   minutes, and a proof of value plan (the use case to prove first and why, scope, duration,
+   risks). The limits (three blocks, three questions, three data items) are part of the Pydantic
+   model. A source that no search returned is emptied, and a block for a use case that is not
+   covered is removed.
 
 The rules in the system prompt: start with the organization's own website, use only what the
 search results say, give a source link for every fact, mark anything else as an assumption,
@@ -81,6 +86,8 @@ make dev
 
 This starts the backend on http://localhost:8000 and the frontend on http://localhost:5173.
 Open the frontend, press "New discovery", type an organization and press "Start research".
+When the use cases are proposed the run waits: tick the ones to keep, add notes if you like, and
+press "Generate discovery pack".
 Press Ctrl+C to stop both.
 
 The agent also runs from the command line, without the backend or the frontend. At the pause it
@@ -123,7 +130,7 @@ backend/app/
   main.py           FastAPI app and routes
   agent.py          graph, system prompt, step limit and command line entry point
   use_cases.py      the use case model, the proposal prompt and the step that proposes use cases
-  discovery_pack.py the pack models, the pack prompt, the review pause and the step that writes the pack
+  discovery_pack.py the pack models with their limits, the pack prompt, the review pause, the pack step
   state.py          state types
   tools.py          the web search tool, and the one function that knows the search provider
   llm.py            get_llm(), the one place that picks the LLM provider
@@ -131,15 +138,18 @@ backend/app/
   config.py         settings read from .env
 backend/tests/
 frontend/src/
-  App.tsx           the app: state, event handling, the header and the stage navigation
-  Home.tsx          the list of discoveries and the dialog with the form that starts one
+  App.tsx           the app: the run on screen, event handling, and which view and stage is shown
+  Header.tsx        the name of the app, the way back and the stage navigation of a run
+  Home.tsx          the list of discoveries and the confirmation before a delete
+  NewDiscovery.tsx  the card and the dialog with the form that starts a discovery
   Research.tsx      one run: status and counters, and the research stage (timeline, pages found, profile)
-  UseCases.tsx      the use cases stage: one card per proposed use case
+  UseCases.tsx      the review stage: one card per proposed use case, the tick boxes and the notes
+  Pack.tsx          the discovery pack stage: the agenda, one block per use case, parked, proof of value
   Icon.tsx          the icons and the logo
   steps.ts          turns the agent's messages into timeline rows
   api.ts            the calls to the backend
   styles.css        colours, fonts and shared parts
-  research.css      the view of one run: research stage and use case cards
+  research.css      the view of one run: research, review and discovery pack
 ```
 
 ## Known limits
@@ -156,12 +166,16 @@ frontend/src/
 - A run stored by version 0.2.0 or 0.3.0 ended before the review. It is listed as "Not finished",
   still opens, and cannot be continued.
 - The review is final: the selection cannot be changed once the pack is written.
-- An answer of the LLM that does not fit the pack model ends the run with an error. The review is
-  kept, but the run cannot be resumed a second time.
-- The pack names the use case to prove first by its id. That id is not checked against the kept
-  ones.
-- The stage on screen is not part of the address. A reload opens the use cases when the run has
-  them, and the research otherwise.
+- The ticks and notes of a review in progress live in the browser. A reload before "Generate
+  discovery pack" clears them.
+- An answer of the LLM that does not fit the pack model, also one that breaks a limit, ends the
+  run with an error. The review is kept, but the run cannot be resumed a second time.
+- The pack names the use case to prove first by its id. That id is not checked against the
+  covered ones.
+- The three covered use cases are chosen by their scores, not by the consultant. To cover a
+  different one, keep fewer.
+- The stage on screen is not part of the address. A reload opens the latest result of the run:
+  the pack, else the review, else the research.
 - A run that is deleted while it is still streaming in another window stores its remaining steps
   again. They stay in the database without an entry in the list.
 - While a run is streaming you cannot go back to the list. A page reload during a run loses the

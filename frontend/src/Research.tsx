@@ -1,35 +1,45 @@
+import type { ReactNode } from 'react'
 import Markdown from 'react-markdown'
-import type { UseCase } from './api.ts'
+import type { DiscoveryPack, Review, UseCase } from './api.ts'
 import Icon from './Icon.tsx'
 import { addressOf, hostOf } from './steps.ts'
 import type { Step } from './steps.ts'
-import UseCases from './UseCases.tsx'
 import './research.css'
 
-// "loading": a stored run is being fetched. "unfinished": a stored run that stopped before the use cases.
+// "loading": a stored run is being fetched. "waiting": paused for the review.
+// "unfinished": a stored run that stopped before the discovery pack.
 export type RunStatus = 'loading' | 'running' | 'waiting' | 'ready' | 'failed' | 'unfinished'
-// The two parts of a run's view: the research (profile, timeline, pages found) and the use case cards.
-export type Stage = 'research' | 'use_cases'
+// The three parts of a run's view: the research (profile, timeline, pages found), the review of the
+// use case cards, and the discovery pack.
+export type Stage = 'research' | 'review' | 'pack'
+
+// Everything the view of one run shows. The review and the pack are null until they exist.
+export type Run = {
+  organization: string
+  sector: string
+  profile: string
+  useCases: UseCase[]
+  review: Review | null
+  pack: DiscoveryPack | null
+  steps: Step[]
+  status: RunStatus
+}
 
 const STATUS_TEXT: Record<RunStatus, string> = {
   loading: 'Loading',
   running: 'Agent is researching',
   waiting: 'Waiting for you',
-  ready: 'Use cases ready',
-  failed: 'Research failed',
+  ready: 'Discovery pack ready',
+  failed: 'Run failed',
   unfinished: 'Not finished',
 }
 
 type Props = {
-  organization: string
-  sector: string
-  status: RunStatus
+  run: Run
   errorMessage: string
-  steps: Step[]
-  profile: string
-  useCases: UseCase[]
   stage: Stage
-  onShowResearch: () => void
+  // The review and the pack. They are shown under the header of the run when their stage is on screen.
+  children: ReactNode
 }
 
 function Counter({ label, value }: { label: string; value: string | number }) {
@@ -56,14 +66,16 @@ function TimelineRow({ step }: { step: Step }) {
   )
 }
 
-export default function Research({ organization, sector, status, errorMessage, steps, profile, useCases, stage, onShowResearch }: Props) {
+export default function Research({ run, errorMessage, stage, children }: Props) {
+  const { organization, sector, status, steps, profile } = run
+  const kept = run.review?.selected_ids.length ?? 0
   const sources = steps.filter((step) => step.kind === 'source')
   const searches = steps.filter((step) => step.kind === 'search').length
   const elapsed = steps.at(-1)?.time
   const running = status === 'running'
   const stopped = status === 'failed' || status === 'unfinished'
-  // The profile is there and the run still works: the agent is on the use cases.
-  const proposing = running && profile !== ''
+  // What the agent is doing while the run works: the results that are already there tell.
+  const working = kept ? 'writing the discovery pack' : profile ? 'proposing use cases' : 'searching or writing'
 
   return (
     <>
@@ -73,7 +85,7 @@ export default function Research({ organization, sector, status, errorMessage, s
             <span className={`pill ${status}`}>
               {running && <span className="dot live" />}
               {status === 'ready' && <Icon name="check" size={12} />}
-              {proposing ? 'Agent is proposing use cases' : STATUS_TEXT[status]}
+              {running && profile ? `Agent is ${working}` : STATUS_TEXT[status]}
             </span>
             <h1>{organization || 'Unnamed discovery'}</h1>
             <span className="meta">{sector}</span>
@@ -82,19 +94,19 @@ export default function Research({ organization, sector, status, errorMessage, s
             {elapsed && <Counter label="Elapsed" value={elapsed} />}
             <Counter label="Searches" value={searches} />
             <Counter label="Pages found" value={sources.length} />
-            {useCases.length > 0 && <Counter label="Use cases" value={useCases.length} />}
+            {run.useCases.length > 0 && <Counter label="Use cases" value={run.useCases.length} />}
+            {kept > 0 && <Counter label="Kept" value={kept} />}
           </dl>
         </div>
       </section>
-      {stage === 'use_cases' ? (
-        <UseCases useCases={useCases} steps={steps} onShowResearch={onShowResearch} />
-      ) : (
+      {children}
+      {stage === 'research' && (
         <main className="columns">
           <div className="main-column">
             {stopped && (
               <section className="panel error-panel" role="alert">
                 <h2>{STATUS_TEXT[status]}</h2>
-                <p>{errorMessage || 'This run stopped before the use cases were proposed.'}</p>
+                <p>{errorMessage || 'This run stopped before the discovery pack was written.'}</p>
                 <p>Go back to all discoveries and start a new one.</p>
               </section>
             )}
@@ -125,7 +137,7 @@ export default function Research({ organization, sector, status, errorMessage, s
                     <span className="tile profile"><Icon name="search" /></span>
                     <div className="step">
                       <span className="step-label search live">Working now</span>
-                      <span className="step-text">{proposing ? 'The agent is proposing use cases' : 'The agent is searching or writing'}</span>
+                      <span className="step-text">The agent is {working}</span>
                     </div>
                   </li>
                 )}
