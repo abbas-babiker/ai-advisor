@@ -1,7 +1,7 @@
 [project]
-name = "agent-skeleton"
+name = "ai-use-case-advisor"
 version = "0.2.0"
-description = "AI agent application skeleton"
+description = "An AI agent that prepares a consultant for a first discovery session"
 requires-python = ">=3.12,<3.13"
 dependencies = [
     "fastapi>=0.170.9",
