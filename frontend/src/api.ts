@@ -5,7 +5,22 @@ export type AgentMessage = { role: 'human' | 'ai' | 'tool' | 'note'; text: strin
 
 export type ResearchRequest = { organization: string; sector: string; notes: string; language: 'English' | 'Arabic' }
 
-// "ready": the profile is written. "waiting": paused for an approval. "unfinished": still running, or it failed.
+// One proposed AI use case. The scores go from 1 to 5. "sources" holds links the research found.
+export type UseCase = {
+  id: string
+  title: string
+  problem: string
+  approach: 'predictive' | 'generative' | 'agentic'
+  data_needed: string
+  value_score: number
+  value_reason: string
+  feasibility_score: number
+  feasibility_reason: string
+  sources: string[]
+}
+
+// "ready": the use cases are proposed. "waiting": paused for an approval.
+// "unfinished": still running, or it stopped before the use cases. "use_cases" is how many were proposed.
 export type ConversationSummary = {
   conversation_id: string
   title: string
@@ -13,6 +28,7 @@ export type ConversationSummary = {
   sector: string
   status: 'ready' | 'waiting' | 'unfinished'
   searches: number
+  use_cases: number
 }
 
 // A stored conversation. "finished" is false while it is paused, and when it stopped half-way.
@@ -20,14 +36,15 @@ export type StoredConversation = {
   organization: string
   sector: string
   profile: string
+  use_cases: UseCase[]
   messages: AgentMessage[]
   pending_tool_call: ToolCall | null
   finished: boolean
 }
 
-// "profile" is empty until the step that ends the research.
+// "profile" is empty until the step that ends the research, "use_cases" until the step after it.
 export type StreamEvent =
-  | { type: 'step'; node: string; messages: AgentMessage[]; profile: string }
+  | { type: 'step'; node: string; messages: AgentMessage[]; profile: string; use_cases: UseCase[] }
   | { type: 'interrupt'; tool_call: ToolCall }
   | { type: 'done' }
   | { type: 'error'; message: string }
@@ -59,6 +76,11 @@ export function listConversations(): Promise<ConversationSummary[]> {
 
 export function fetchConversation(conversationId: string): Promise<StoredConversation> {
   return getJson(`/conversations/${conversationId}`)
+}
+
+export async function deleteConversation(conversationId: string): Promise<void> {
+  const response = await fetch(`/conversations/${conversationId}`, { method: 'DELETE' })
+  if (!response.ok) throw new Error(`The server answered ${response.status}`)
 }
 
 export async function startConversation(request: ResearchRequest): Promise<string> {

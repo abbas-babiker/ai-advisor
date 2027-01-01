@@ -16,6 +16,8 @@ class AgentState(TypedDict):
     step_count: NotRequired[int]
     # The result of the research: the organization profile, as Markdown with source links.
     profile: NotRequired[str]
+    # The proposed AI use cases, each one a UseCase (see use_cases.py) stored as a dict.
+    use_cases: NotRequired[list[dict]]
     # Set when a human edits a tool call. The research node adds it to the conversation after the tool result.
     edit_note: NotRequired[str]
     # Tool call id -> rejection text, set when a human rejects a tool call. The tool node returns the text
