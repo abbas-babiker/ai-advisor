@@ -41,7 +41,7 @@ def nodes(events: list[dict]) -> list[str]:
 def test_stream_shows_the_search_and_ends_with_the_profile(conversation_id):
     events = stream_events(conversation_id)
 
-    assert nodes(events) == ["intake", "research", "tools", "research", "done"]
+    assert nodes(events) == ["intake", "research", "tools", "research", "propose_use_cases", "done"]
     assert "https://example.com/cats" in events[2]["messages"][0]["text"]
     assert [event["profile"] for event in events[:4]] == ["", "", "", "Profile."]
 
@@ -103,7 +103,7 @@ def test_resume_with_edit_streams_the_rest_and_marks_the_edit_note(conversation_
     main.resume_conversation(conversation_id, main.Edit(action="edit", args={"query": "dogs"}))
     events = stream_events(conversation_id)
 
-    assert nodes(events) == ["approval", "tools", "research", "done"]
+    assert nodes(events) == ["approval", "tools", "research", "propose_use_cases", "done"]
     assert "https://example.com/dogs" in events[1]["messages"][0]["text"]
     assert [message["role"] for message in events[2]["messages"]] == ["note", "ai"]
     stored_roles = [message["role"] for message in main.get_conversation(conversation_id)["messages"]]
@@ -116,7 +116,7 @@ def test_resume_with_reject_returns_the_rejection_instead_of_running_the_tool(co
     main.resume_conversation(conversation_id, main.Reject(action="reject", reason="not needed"))
     events = stream_events(conversation_id)
 
-    assert nodes(events) == ["approval", "tools", "research", "done"]
+    assert nodes(events) == ["approval", "tools", "research", "propose_use_cases", "done"]
     assert events[1]["messages"][0]["text"] == "The user rejected this tool call. Reason: not needed"
 
 

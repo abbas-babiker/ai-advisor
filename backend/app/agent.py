@@ -18,6 +18,7 @@ from app.config import Settings
 from app.llm import get_llm
 from app.state import AgentState
 from app.tools import TOOLS
+from app.use_cases import UseCaseList, propose_use_cases
 
 # One step is one call of the LLM in the research loop. A step may hold several searches.
 MAX_SEARCH_STEPS = 5  #TODO later we make it user configurable with max = X set here
@@ -59,14 +60,15 @@ def intake(state: AgentState) -> dict:
     return {"messages": [HumanMessage(request)], "step_count": 0}
 
 
-def route_after_research(state: AgentState) -> Literal["approval", "tools", "__end__"]:
+def route_after_research(state: AgentState) -> Literal["approval", "tools", "propose_use_cases"]:
     if not state["messages"][-1].tool_calls:
-        return END
+        return "propose_use_cases"
     return "approval" if REVIEW_TOOL_CALLS else "tools"
 
 
 def build_graph(llm: BaseChatModel, checkpointer: BaseCheckpointSaver) -> CompiledStateGraph:
     llm_with_tools = llm.bind_tools(TOOLS)
+    proposer = llm.with_structured_output(UseCaseList)
 
     def research(state: AgentState) -> dict:
         # At the step limit the LLM is called without the tools, so it can only write the profile.
@@ -91,11 +93,13 @@ def build_graph(llm: BaseChatModel, checkpointer: BaseCheckpointSaver) -> Compil
     builder.add_node("research", research)
     builder.add_node("approval", ask_approval)
     builder.add_node("tools", ToolNode(TOOLS, wrap_tool_call=skip_rejected))
+    builder.add_node("propose_use_cases", lambda state: propose_use_cases(state, proposer))
     builder.add_edge(START, "intake")
     builder.add_edge("intake", "research")
     builder.add_conditional_edges("research", route_after_research)
     builder.add_edge("approval", "tools")
     builder.add_edge("tools", "research")
+    builder.add_edge("propose_use_cases", END)
     return builder.compile(checkpointer=checkpointer)
 
 
@@ -113,6 +117,9 @@ def print_steps(graph: CompiledStateGraph, graph_input: dict | Command, config: 
             for message in (update or {}).get("messages", []):
                 label = "note" if message.additional_kwargs.get("note") else node
                 print(f"[{label}] {message.text or message.tool_calls}")
+            for use_case in (update or {}).get("use_cases", []):
+                scores = f"value {use_case['value_score']}, feasibility {use_case['feasibility_score']}"
+                print(f"[{node}] {use_case['title']} ({use_case['approach']}, {scores}, {len(use_case['sources'])} sources)")
     return None
 
 

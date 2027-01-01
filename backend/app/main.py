@@ -82,9 +82,11 @@ def start_conversation(request: ResearchRequest) -> dict:
 
 def describe_run(conversation_id: str) -> dict:
     state = get_graph().get_state(thread_config(conversation_id))
-    status = "ready" if state.values.get("profile") else "waiting" if state.interrupts else "unfinished"
+    use_cases = len(state.values.get("use_cases", []))
+    # A run that stopped at the profile, as every run did before the use cases existed, is "unfinished".
+    status = "ready" if use_cases else "waiting" if state.interrupts else "unfinished"
     searches = sum(len(getattr(message, "tool_calls", [])) for message in state.values.get("messages", []))
-    return {"sector": state.values.get("sector", ""), "status": status, "searches": searches}
+    return {"sector": state.values.get("sector", ""), "status": status, "searches": searches, "use_cases": use_cases}
 
 
 @app.get("/conversations")
@@ -105,6 +107,7 @@ def get_conversation(conversation_id: str) -> dict:
         "organization": state.values.get("organization", ""),
         "sector": state.values.get("sector", ""),
         "profile": state.values.get("profile", ""),
+        "use_cases": state.values.get("use_cases", []),
         "messages": [message_to_dict(message) for message in state.values.get("messages", [])],
         "pending_tool_call": state.interrupts[0].value["tool_call"] if state.interrupts else None,
         # False while the run is paused, and also when it stopped half-way because of an error.
@@ -134,8 +137,9 @@ def stream_conversation(
                     return
                 update = update or {}
                 messages = [message_to_dict(message) for message in update.get("messages", [])]
-                # "profile" is filled by the research step that ends the run.
-                yield {"type": "step", "node": node, "messages": messages, "profile": update.get("profile", "")}
+                # "profile" is filled by the last research step, "use_cases" by the step after it.
+                profile, use_cases = update.get("profile", ""), update.get("use_cases", [])
+                yield {"type": "step", "node": node, "messages": messages, "profile": profile, "use_cases": use_cases}
         yield {"type": "done"}
     except Exception as error:
         # The response has already started, so the failure is reported as an event instead of a status code.
