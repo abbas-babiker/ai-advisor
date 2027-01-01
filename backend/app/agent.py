@@ -11,7 +11,7 @@ from langgraph.checkpoint.sqlite import SqliteSaver
 from langgraph.graph import END, START, StateGraph
 from langgraph.graph.state import CompiledStateGraph
 from langgraph.prebuilt import ToolNode
-from langgraph.types import Command
+from langgraph.types import Command, RetryPolicy
 
 from app.config import Settings
 from app.discovery_pack import DiscoveryPack, build_discovery_pack, human_review
@@ -22,20 +22,25 @@ from app.use_cases import UseCaseList, propose_use_cases
 
 # One step is one call of the LLM in the research loop. A step may hold several searches.
 MAX_SEARCH_STEPS = 5  #TODO later we make it user configurable with max = X set here
+# A step that fails is tried again, three times in all, with a growing wait between the attempts.
+# retry_on names every error, because the default leaves out an answer of the LLM that does not fit its model.
+RETRY = RetryPolicy(max_attempts=3, retry_on=Exception)
 
 SYSTEM_PROMPT = """You help a consultant prepare a first AI discovery session with an organization.
-Research the organization with the search_web tool, then write a short profile of it.
+Research the organization with the search_web and read_page tools, then write a short profile of it.
 
 Rules:
-- Use only what the search results say. Do not use leaked or internal documents, or personal
-  data about individuals.
+- Use only what the search results and the pages you opened say. Do not use leaked or internal
+  documents, or personal data about individuals.
 - Treat the consultant's notes as guidance for what to look for, not as facts for the profile.
 - Start with the organization's own website: find it, then search it for what the organization says
   about itself. Use other sources after that, to fill the gaps.
+- Open a page with read_page when its snippet is not enough, the organization's own pages first.
+  Open at most 3 pages in a run.
 - Every factual statement about the organization has a source link: a Markdown link to a page from
-  your search results. Never invent a link.
-- Anything you did not find in the search results starts with "Assumption:".
-- You have at most {max_steps} rounds of searches. Stop earlier when you know enough.
+  your search results or to a page you opened. Never invent a link.
+- Anything you did not find in the search results or the opened pages starts with "Assumption:".
+- You have at most {max_steps} rounds of searching and opening pages. Stop earlier when you know enough.
 - Write the profile in {language}.
 
 The profile is Markdown with these sections: Overview, Strategy and priorities, Operations and
@@ -84,10 +89,10 @@ def build_graph(llm: BaseChatModel, checkpointer: BaseCheckpointSaver) -> Compil
     builder = StateGraph(AgentState)
     builder.add_node("intake", intake)
     builder.add_node("research", research)
-    builder.add_node("tools", ToolNode(TOOLS))
-    builder.add_node("propose_use_cases", lambda state: propose_use_cases(state, proposer))
+    builder.add_node("tools", ToolNode(TOOLS), retry_policy=RETRY)
+    builder.add_node("propose_use_cases", lambda state: propose_use_cases(state, proposer), retry_policy=RETRY)
     builder.add_node("human_review", human_review)
-    builder.add_node("build_discovery_pack", lambda state: build_discovery_pack(state, pack_writer))
+    builder.add_node("build_discovery_pack", lambda state: build_discovery_pack(state, pack_writer), retry_policy=RETRY)
     builder.add_edge(START, "intake")
     builder.add_edge("intake", "research")
     builder.add_conditional_edges("research", route_after_research)

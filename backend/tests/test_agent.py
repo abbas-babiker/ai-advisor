@@ -1,3 +1,6 @@
+import json
+
+import pytest
 from langchain_core.language_models.fake_chat_models import FakeMessagesListChatModel
 from langchain_core.messages import AIMessage
 from langchain_core.runnables import RunnableLambda
@@ -5,12 +8,14 @@ from langgraph.checkpoint.memory import InMemorySaver
 from langgraph.graph.state import CompiledStateGraph
 from pydantic import Field
 
+from app import tools
 from app.agent import MAX_SEARCH_STEPS, build_graph
 
 CONFIG = {"configurable": {"thread_id": "test-run"}}
 RESEARCH_INPUT = {"organization": "Acme", "sector": "Retail", "notes": "", "language": "English"}
 TOOL_CALL = {"name": "search_web", "args": {"query": "cats"}, "id": "call_1"}
 SECOND_TOOL_CALL = {"name": "search_web", "args": {"query": "dogs"}, "id": "call_2"}
+READ_CALL = {"name": "read_page", "args": {"link": "https://example.com/report"}, "id": "call_3"}
 # What the fake model proposes. The first link is the one a search for "cats" returns, the second one no search returns.
 USE_CASE = {
     "id": "from-the-llm",
@@ -56,6 +61,8 @@ class FakeLLM(FakeMessagesListChatModel):
     # Every list of messages the graph sent to the model, in order.
     received: list = Field(default_factory=list)
     proposals: list = Field(default_factory=lambda: [USE_CASE])
+    # The packs the fake model writes, one per attempt. The last one is written again when more are asked.
+    packs: list = Field(default_factory=lambda: [PACK])
     # Every list of messages sent for the use case proposal and for the pack, kept apart from the research calls above.
     proposal_requests: list = Field(default_factory=list)
     pack_requests: list = Field(default_factory=list)
@@ -66,11 +73,12 @@ class FakeLLM(FakeMessagesListChatModel):
 
     # The fake model has no structured output either: each of the two models gets its canned answer.
     def with_structured_output(self, schema, **kwargs):
-        canned = {"UseCaseList": {"use_cases": self.proposals}, "DiscoveryPack": PACK}
         requests = {"UseCaseList": self.proposal_requests, "DiscoveryPack": self.pack_requests}
 
         def answer(messages):
             requests[schema.__name__].append(messages)
+            pack = self.packs[min(len(self.pack_requests), len(self.packs)) - 1]
+            canned = {"UseCaseList": {"use_cases": self.proposals}, "DiscoveryPack": pack}
             return schema(**canned[schema.__name__])
 
         return RunnableLambda(answer)
@@ -120,6 +128,57 @@ def test_a_search_runs_and_its_results_reach_the_llm():
     assert message_types(graph) == ["human", "ai", "tool", "ai"]
     assert '"link": "https://example.com/cats"' in state.values["messages"][2].content
     assert state.values["profile"] == "Profile."
+
+
+def failing_search(monkeypatch, failures: int) -> list[str]:
+    """Make the search fail that many times before it works. Return the list that collects its calls."""
+    calls = []
+
+    def search(query: str) -> list[dict]:
+        calls.append(query)
+        if len(calls) <= failures:
+            raise ConnectionError("The search is down")
+        return [{"title": "Found", "link": "https://example.com/found", "snippet": "Facts"}]
+
+    monkeypatch.setattr(tools, "tavily_search", search)
+    return calls
+
+
+def test_a_search_that_fails_once_is_tried_again(monkeypatch):
+    calls = failing_search(monkeypatch, failures=1)
+
+    graph = start_run([AIMessage("", tool_calls=[TOOL_CALL]), AIMessage("Profile.")])
+
+    assert len(calls) == 2
+    assert graph.get_state(CONFIG).values["profile"] == "Profile."
+
+
+def test_a_search_that_keeps_failing_ends_the_run_after_three_attempts(monkeypatch):
+    calls = failing_search(monkeypatch, failures=99)
+
+    with pytest.raises(ConnectionError):
+        start_run([AIMessage("", tool_calls=[TOOL_CALL]), AIMessage("Profile.")])
+
+    assert len(calls) == 3
+
+
+def test_an_opened_page_reaches_the_llm_cut_to_the_maximum_length():
+    graph = start_run([AIMessage("", tool_calls=[READ_CALL]), AIMessage("Profile.")])
+
+    page = json.loads(graph.get_state(CONFIG).values["messages"][2].content)
+    assert page["link"] == "https://example.com/report"
+    assert page["content"].startswith("Text of https://example.com/report.")
+    assert len(page["content"]) == tools.MAX_PAGE_CHARACTERS
+
+
+def test_a_page_that_cannot_be_read_does_not_stop_the_research(monkeypatch):
+    monkeypatch.setattr(tools, "tavily_extract", lambda link: None)
+
+    graph = start_run([AIMessage("", tool_calls=[READ_CALL]), AIMessage("Profile.")])
+
+    state = graph.get_state(CONFIG).values
+    assert state["messages"][2].content == "The page could not be read."
+    assert state["profile"] == "Profile."
 
 
 def test_every_search_of_one_turn_runs():
