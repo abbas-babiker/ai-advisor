@@ -1,35 +1,41 @@
-# AI agent application skeleton
+# AI Use Case Advisor
 
-A small full-stack AI agent application, meant as a starting point for a real use case:
+An AI agent that prepares a consultant for a first discovery session with an organization.
 
-- **Agent**: a LangGraph graph with one LLM node, one tool node with a dummy tool, and a human
-  approval step before the tool runs.
-- **Backend**: a FastAPI app that keeps conversations and streams the agent steps to the browser.
-- **Frontend**: one React page with a list of conversations, an input box, the current
-  conversation, a timeline of agent steps, and Approve / Edit / Reject controls when the agent
-  is waiting for a decision.
+**This version (0.2.0)**: enter an organization, watch the agent search the web, and get a short
+profile in which every fact links to its source.
+
+- **Agent**: a LangGraph graph with an intake step, a research loop (one LLM node and one web
+  search tool), a limit on the number of search rounds, and a system prompt with the agent's rules.
+- **Backend**: a FastAPI app that stores the runs and streams the agent steps to the browser.
+- **Frontend**: one React page with two views: the list of discoveries with the form that starts
+  a new one, and the research view with the live timeline, the pages found and the profile.
 
 ## How it works
 
 ```
-START -> llm --(asks for a tool)--> approval -> tools -> llm -> ... -> END
-              \--(answers directly)--> END
+START -> intake -> research --(asks for searches)--> tools -> research -> ... -> END
+                           \--(writes the profile)--> END
 ```
 
-1. The LLM either answers or asks to call the tool.
-2. Before the tool runs, the graph pauses and the page shows the tool call.
-3. You decide:
-   - **Approve** runs the tool as the LLM asked.
-   - **Edit** runs it with your arguments. The agent adds a note to the conversation so the
-     LLM knows the arguments were changed by a person.
-   - **Reject** does not run it. The LLM is told the call was rejected, with your reason if
-     you gave one.
-4. The LLM continues with the result.
+1. **intake** turns the form into the request. Only the organization is required; sector, notes
+   and language are optional.
+2. **research** calls the LLM. It either asks for web searches or writes the profile.
+3. **tools** runs the searches. Each result has a title, a link and a snippet.
+4. After 5 rounds the LLM is called without the search tool, so it writes the profile from what
+   it has.
 
-A conversation can hold many questions: a follow-up goes to the same conversation, so the LLM
-sees what was said before. Conversations are stored in a SQLite file. They survive a backend
-restart, a page reload brings the current one back, and the sidebar lists the earlier ones.
-The address of a conversation is `/conversation/<id>`.
+The rules in the system prompt: start with the organization's own website, use only what the
+search results say, give a source link for every fact, mark anything else as an assumption,
+treat the consultant's notes as guidance and not as facts, and write in the chosen language.
+
+Runs are stored in a SQLite file. They survive a backend restart, a page reload brings the
+current one back, and the home view lists the earlier ones. The address of a run is
+`/conversation/<id>`.
+
+The approval step of version 0.1.0 (approve, edit or reject each tool call) is still in the
+code but switched off, because search only reads. `REVIEW_TOOL_CALLS` in `backend/app/agent.py`
+switches it on.
 
 ## Requirements
 
@@ -43,8 +49,13 @@ The address of a conversation is `/conversation/<id>`.
 cp .env.example .env
 ```
 
-Then fill in `.env`: the base URL, API key and model name of an OpenAI-compatible endpoint.
-The model must support tool calling. `.env` is ignored by git.
+Then fill in `.env`:
+
+- the base URL, API key and model name of an OpenAI-compatible endpoint. The model must support
+  tool calling.
+- `TAVILY_API_KEY`, a key for the [Tavily](https://tavily.com) search API.
+
+`.env` is ignored by git.
 
 ## Run
 
@@ -53,13 +64,13 @@ make dev
 ```
 
 This starts the backend on http://localhost:8000 and the page on http://localhost:5173.
-Open the page, ask something like "Use the lookup tool to find information about cats",
-and approve, edit or reject the tool call. Press Ctrl+C to stop both.
+Open the page, type an organization and press "Start research".
+Press Ctrl+C to stop both.
 
 The agent also runs from the command line, without the backend or the page:
 
 ```
-cd backend && uv run python -m app.agent "Use the lookup tool to find information about cats"
+cd backend && uv run python -m app.agent "IKEA" "optional sector" "optional notes"
 ```
 
 ## Tests
@@ -68,22 +79,21 @@ cd backend && uv run python -m app.agent "Use the lookup tool to find informatio
 make test
 ```
 
-The tests use a fake LLM, so they need no `.env` and no API key.
+The tests use a fake LLM and a fake search, so they need no `.env` and no API key.
 
 ## API
 
 | Route | What it does |
 |---|---|
-| `POST /conversations` | Starts a conversation. Body: `{"message": "..."}`. Returns `{"conversation_id": "..."}`. |
-| `GET /conversations` | Lists the conversations, newest first, with a title and a date. |
-| `GET /conversations/{id}` | Returns the stored messages and the tool call waiting for a decision, if any. |
-| `POST /conversations/{id}/messages` | Adds a follow-up question. Body: `{"message": "..."}`. |
-| `GET /conversations/{id}/stream` | Streams the steps as server-sent events until the agent pauses or finishes. |
-| `POST /conversations/{id}/resume` | Sends the decision for a waiting tool call: `{"action": "approve"}`, `{"action": "edit", "args": {...}}` or `{"action": "reject", "reason": "..."}`. |
+| `POST /conversations` | Starts a run. Body: `{"organization": "...", "sector": "", "notes": "", "language": "English"}`. Only `organization` is required. `language` is `English` (the default) or `Arabic`. Returns `{"conversation_id": "..."}`. |
+| `GET /conversations` | Lists the runs, newest first, with title, date, sector, status and number of searches. |
+| `GET /conversations/{id}` | Returns the organization, the sector, the profile and the stored messages. |
+| `GET /conversations/{id}/stream` | Streams the steps as server-sent events until the agent finishes or pauses. |
+| `POST /conversations/{id}/resume` | Sends the decision for a waiting tool call. Only used when the approval step is switched on. |
 
-After starting a conversation, adding a message or sending a decision, open the stream to see
-what the agent does next. Stream events are JSON with a `type`: `step`, `interrupt`, `done`
-or `error`.
+After starting a run, open the stream to see what the agent does. Stream events are JSON with a
+`type`: `step`, `interrupt`, `done` or `error`. The `step` event that ends the research carries
+the profile.
 
 Interactive API documentation is at http://localhost:8000/docs while the backend is running.
 
@@ -92,29 +102,37 @@ Interactive API documentation is at http://localhost:8000/docs while the backend
 ```
 backend/app/
   main.py           FastAPI app and routes
-  agent.py          graph definition and command line entry point
+  agent.py          graph, system prompt, step limit and command line entry point
+  approval.py       the approval step for tool calls (switched off)
   state.py          state types
-  tools.py          tools (one dummy tool for now)
+  tools.py          the web search tool, and the one function that knows the search provider
   llm.py            get_llm(), the one place that picks the LLM provider
-  conversations.py  the list of conversations (titles and dates)
+  conversations.py  the list of runs (titles and dates)
   config.py         settings read from .env
 backend/tests/
 frontend/src/
-  App.tsx           the page: state and event handling
-  Sidebar.tsx       the list of conversations
-  Approval.tsx      the Approve / Edit / Reject panel
-  Panels.tsx        the conversation and the agent steps
-  steps.ts          the wording of the agent steps
+  App.tsx           the page: state, event handling and the header
+  Home.tsx          the list of discoveries and the form that starts one
+  Research.tsx      one run: status, timeline, pages found and profile
+  Approval.tsx      the Approve / Edit / Reject panel (only with the approval step on)
+  Icon.tsx          the icons and the logo
+  steps.ts          turns the agent's messages into timeline rows
   api.ts            the calls to the backend
+  styles.css        colours, fonts and shared parts
+  research.css      the research view
 ```
 
 ## Known limits
 
-- Edited arguments are not checked before the tool runs. If they are wrong, the tool
-  reports the error to the LLM, which usually corrects the call.
-- The whole conversation is sent to the LLM on every question. When it no longer fits the
-  model's context, the provider drops the oldest messages.
-- A conversation reopened from the sidebar shows its messages, but not your earlier
-  approve and reject decisions.
-- No authentication: everyone who can open the page sees every conversation. This is for
-  local development only.
+- A failed search ends the run with an error. There is no retry.
+- The agent only searches: it sees the title, link and snippet of each result and does not open
+  the pages.
+- "Pages found" lists every search result, not only the ones the profile cites.
+- While a run is streaming you cannot go back to the list. A page reload during a run loses the
+  live view: the run then shows as "Not finished".
+- The times in the timeline are measured in the browser and are not stored, so a reopened run
+  shows none.
+- The font (Google Sans Flex) is loaded from Google Fonts. Without a connection the page uses the
+  system sans-serif font.
+- No authentication: everyone who can open the page sees every run. This is for local
+  development only.
