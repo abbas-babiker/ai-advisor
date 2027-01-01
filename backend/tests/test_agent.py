@@ -1,5 +1,6 @@
 from langchain_core.language_models.fake_chat_models import FakeMessagesListChatModel
 from langchain_core.messages import AIMessage
+from langchain_core.runnables import RunnableLambda
 from langgraph.checkpoint.memory import InMemorySaver
 from langgraph.graph.state import CompiledStateGraph
 from pydantic import Field
@@ -10,15 +11,39 @@ CONFIG = {"configurable": {"thread_id": "test-run"}}
 RESEARCH_INPUT = {"organization": "Acme", "sector": "Retail", "notes": "", "language": "English"}
 TOOL_CALL = {"name": "search_web", "args": {"query": "cats"}, "id": "call_1"}
 SECOND_TOOL_CALL = {"name": "search_web", "args": {"query": "dogs"}, "id": "call_2"}
+# What the fake model proposes. The first link is the one a search for "cats" returns, the second one no search returns.
+USE_CASE = {
+    "id": "from-the-llm",
+    "title": "Forecast demand",
+    "problem": "Stock runs out.",
+    "approach": "predictive",
+    "data_needed": "Sales history",
+    "value_score": 4,
+    "value_reason": "Fewer lost sales.",
+    "feasibility_score": 3,
+    "feasibility_reason": "The data exists.",
+    "sources": ["https://example.com/cats", "https://invented.example/page"],
+}
 
 
 class FakeLLM(FakeMessagesListChatModel):
     # Every list of messages the graph sent to the model, in order.
     received: list = Field(default_factory=list)
+    proposals: list = Field(default_factory=lambda: [USE_CASE])
+    # Every list of messages sent for the use case proposal, kept apart from the research calls above.
+    proposal_requests: list = Field(default_factory=list)
 
     # The fake model has no tool support. The canned responses already contain the tool calls.
     def bind_tools(self, tools, **kwargs):
         return self
+
+    # The fake model has no structured output either: the proposal step gets the canned use cases.
+    def with_structured_output(self, schema, **kwargs):
+        def propose(messages):
+            self.proposal_requests.append(messages)
+            return schema(use_cases=self.proposals)
+
+        return RunnableLambda(propose)
 
     def _generate(self, messages, *args, **kwargs):
         self.received.append(messages)
