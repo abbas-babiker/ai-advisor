@@ -1,6 +1,6 @@
 import pytest
 from fastapi import HTTPException
-from langchain_core.messages import AIMessage
+from langchain_core.messages import AIMessage, HumanMessage
 from langgraph.checkpoint.memory import InMemorySaver
 from pydantic import ValidationError
 
@@ -46,6 +46,18 @@ def test_stream_shows_the_search_and_ends_with_the_profile(conversation_id):
     assert [event["profile"] for event in events[:4]] == ["", "", "", "Profile."]
 
 
+def test_the_list_describes_each_run(conversation_id, review_tool_calls):
+    assert main.list_conversations()[0]["status"] == "unfinished"
+
+    stream_events(conversation_id)
+    assert main.list_conversations()[0]["status"] == "waiting"
+
+    main.resume_conversation(conversation_id, main.Approve(action="approve"))
+    stream_events(conversation_id)
+    listed = main.list_conversations()[0]
+    assert (listed["sector"], listed["status"], listed["searches"]) == ("Retail", "ready", 1)
+
+
 def test_get_conversation_returns_the_form_fields_the_messages_and_the_profile(conversation_id):
     stream_events(conversation_id)
 
@@ -57,7 +69,9 @@ def test_get_conversation_returns_the_form_fields_the_messages_and_the_profile(c
     assert stored["finished"] is True
 
 
-def test_a_request_without_an_organization_or_with_an_unknown_language_is_refused():
+def test_only_the_organization_is_required_and_an_unknown_language_is_refused():
+    request = main.ResearchRequest(organization=" Acme ")
+    assert request.model_dump() == {"organization": "Acme", "sector": "", "notes": "", "language": "English"}
     with pytest.raises(ValidationError):
         main.ResearchRequest(organization="   ", sector="Retail")
     with pytest.raises(ValidationError):
@@ -116,6 +130,16 @@ def test_stream_asks_for_each_tool_call_of_one_turn(monkeypatch, conversation_id
     assert nodes(events) == ["interrupt"]
     assert events[0]["tool_call"]["args"] == {"query": "dogs"}
     assert main.get_conversation(conversation_id)["pending_tool_call"]["id"] == "call_2"
+
+
+def test_get_conversation_opens_one_stored_before_the_organization_form(conversation_id):
+    old_state = {"messages": [HumanMessage("hi"), AIMessage("Hello!")]}
+    main.get_graph().update_state(main.thread_config("old-conversation"), old_state, as_node="research")
+
+    stored = main.get_conversation("old-conversation")
+
+    assert (stored["organization"], stored["sector"], stored["profile"]) == ("", "", "")
+    assert [message["role"] for message in stored["messages"]] == ["human", "ai"]
 
 
 def test_get_conversation_is_refused_for_an_unknown_conversation(conversation_id):

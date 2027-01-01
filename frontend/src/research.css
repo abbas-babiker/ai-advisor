@@ -1,0 +1,58 @@
+/* The research view: the run's header, the timeline, the sources and the profile. Colours come from styles.css. */
+.hero { padding: 28px 32px; background: var(--surface); border-bottom: 1px solid var(--line); }
+.hero-inner { max-width: 1240px; margin: 0 auto; display: flex; flex-wrap: wrap; align-items: center; gap: 16px 40px; }
+.hero-title { flex: 999 1 420px; min-width: 0; display: flex; flex-direction: column; gap: 10px; }
+.hero h1 { font-size: 32px; overflow-wrap: anywhere; }
+.hero .meta { font-size: 14px; }
+.counters { display: flex; flex-wrap: wrap; gap: 32px; margin: 0; }
+.counters dt { font-size: 13px; color: var(--muted); }
+.counters dd { margin: 4px 0 0; font: 600 22px var(--font); font-variant-numeric: tabular-nums; }
+
+.columns { width: 100%; max-width: 1304px; margin: 0 auto; padding: 32px; display: flex; flex-wrap: wrap; align-items: flex-start; gap: 32px; }
+.main-column { flex: 999 1 560px; min-width: 0; display: flex; flex-direction: column; gap: 20px; }
+aside { flex: 1 1 340px; min-width: 0; display: flex; flex-direction: column; gap: 20px; }
+.panel { display: flex; flex-direction: column; gap: 14px; padding: 24px 28px; border: 1px solid var(--line); border-radius: 20px; background: var(--surface); }
+.panel-head { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 8px; padding-bottom: 12px; border-bottom: 1px solid var(--line); }
+.error-panel { border-color: var(--danger); background: var(--danger-soft); }
+.error-panel p { overflow-wrap: anywhere; }
+
+.timeline, .sources { list-style: none; margin: 0; padding: 0; }
+.timeline { margin-top: -14px; }
+.timeline li { display: flex; gap: 16px; padding: 14px 0; border-bottom: 1px solid #edf0f5; }
+.timeline li:last-child { border-bottom: 0; }
+.time { width: 44px; flex-shrink: 0; padding-top: 5px; font-size: 13px; color: var(--muted); font-variant-numeric: tabular-nums; }
+.tile { width: 28px; height: 28px; flex-shrink: 0; display: flex; align-items: center; justify-content: center; border: 1px solid var(--control); border-radius: 8px; color: var(--ink); }
+.tile.request { border-color: var(--ink); background: var(--ink); color: #fff; }
+.tile.search { border-color: var(--accent-soft); background: var(--accent-soft); color: var(--accent); }
+.tile.profile { border-color: var(--accent); background: var(--surface); color: var(--accent); }
+.tile.review { border-color: var(--amber); background: var(--amber-soft); color: var(--amber-ink); }
+.step { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 3px; overflow-wrap: anywhere; }
+.step-label { font-size: 12px; font-weight: 600; color: var(--muted); }
+.step-label.search, .step-label.profile { color: var(--accent); }
+.step-text { white-space: pre-line; }
+.step a { align-self: flex-start; font-size: 13px; }
+.badge { align-self: flex-start; flex-shrink: 0; padding: 4px 10px; border-radius: 6px; background: var(--accent); color: #fff; font-size: 12px; font-weight: 600; }
+.timeline li.current { margin: 12px -12px 0; padding: 14px 12px; border-radius: 12px; background: var(--accent-soft); }
+
+.sources { display: flex; flex-direction: column; gap: 12px; font-size: 14px; }
+.sources li { display: flex; gap: 12px; }
+.sources a { min-width: 0; color: var(--ink); text-decoration: none; overflow-wrap: anywhere; }
+.sources a:hover { text-decoration: underline; }
+.sources .meta { display: block; }
+.number { color: var(--accent); font-variant-numeric: tabular-nums; }
+.placeholder { display: flex; flex-direction: column; gap: 8px; }
+.placeholder div { height: 44px; border: 1px dashed var(--control); border-radius: 12px; }
+
+/* The profile is Markdown written by the agent. */
+.profile { overflow-wrap: anywhere; line-height: 1.6; }
+.profile h1 { font-size: 22px; }
+.profile h2 { margin-top: 20px; font-size: 17px; }
+.profile h3 { margin: 16px 0 0; font-size: 15px; }
+.profile p, .profile ul, .profile ol { margin: 8px 0 0; }
+.profile ul, .profile ol { padding-inline-start: 22px; }
+.profile li { margin-top: 4px; }
+
+/* The approval panel. It shows only when the approval step is switched on in the backend. */
+.approval { border-color: var(--amber); }
+.approval textarea { font: 13px ui-monospace, monospace; }
+.actions { display: flex; flex-wrap: wrap; gap: 8px; }
