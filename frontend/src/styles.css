@@ -36,7 +36,7 @@ a:hover { color: var(--accent-dark); }
 .error { font-size: 14px; color: var(--danger); }
 
 .app { min-height: 100vh; display: flex; flex-direction: column; }
-.top { display: flex; flex-wrap: wrap; align-items: center; gap: 12px 32px; padding: 14px 32px; background: var(--surface); border-bottom: 1px solid var(--line); }
+.top { position: sticky; top: 0; z-index: 2; display: flex; flex-wrap: wrap; align-items: center; gap: 12px 32px; padding: 14px 32px; background: var(--surface); border-bottom: 1px solid var(--line); }
 .brand { display: flex; align-items: center; gap: 10px; font: 600 17px var(--font); }
 /* The stages of a run, in the header. The one on screen is marked with aria-current. */
 .stages { margin-left: auto; display: flex; flex-wrap: wrap; gap: 6px; }
