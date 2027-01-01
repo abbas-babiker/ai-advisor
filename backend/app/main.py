@@ -18,8 +18,8 @@ from app.llm import get_llm
 app = FastAPI(title="AI Use Case Advisor")
 
 # The next input of each conversation, kept until the browser opens the stream.
-# shortcut: a plain dict in this process, so it is lost on restart and not shared between server processes,
-# upgrade to a shared store if the server runs with more than one worker.
+# HACK: a plain dict in this process, so it is lost on restart and not shared between server processes.
+# Use a shared store if the server runs with more than one worker.
 # Paused conversations are not affected: they live in the SQLite checkpointer.
 pending_inputs: dict[str, dict | Command] = {}
 
@@ -27,27 +27,22 @@ pending_inputs: dict[str, dict | Command] = {}
 # Only the organization is required. Leading and trailing spaces are removed, so a name made of spaces
 # is refused as empty.
 ShortText = Annotated[str, StringConstraints(strip_whitespace=True, max_length=200)]
+Note = Annotated[str, StringConstraints(max_length=2000)]
 
 
 class ResearchRequest(BaseModel):
     organization: ShortText = Field(min_length=1)
     sector: ShortText = ""
-    notes: str = Field("", max_length=2000)
+    notes: Note = ""
     language: Literal["English", "Arabic"] = "English"
 
 
-class Approve(BaseModel):
-    action: Literal["approve"]
-
-
-class Edit(BaseModel):
-    action: Literal["edit"]
-    args: dict
-
-
-class Reject(BaseModel):
-    action: Literal["reject"]
-    reason: str = ""
+# The user answer to the review: at least one use case to keep, a note per kept use case
+# (id -> note) and one overall note.
+class Review(BaseModel):
+    selected_ids: list[str] = Field(min_length=1)
+    use_case_notes: dict[str, Note] = {}
+    review_notes: Note = ""
 
 
 @lru_cache
@@ -66,9 +61,7 @@ def thread_config(conversation_id: str) -> dict:
 
 
 def message_to_dict(message: AnyMessage) -> dict:
-    # The edit note is stored as a human message with a marker, see research in agent.py.
-    role = "note" if message.additional_kwargs.get("note") else message.type
-    return {"role": role, "text": str(message.text), "tool_calls": getattr(message, "tool_calls", [])}
+    return {"role": message.type, "text": str(message.text), "tool_calls": getattr(message, "tool_calls", [])}
 
 
 @app.post("/conversations")
@@ -83,16 +76,17 @@ def start_conversation(request: ResearchRequest) -> dict:
 def describe_run(conversation_id: str) -> dict:
     state = get_graph().get_state(thread_config(conversation_id))
     use_cases = len(state.values.get("use_cases", []))
-    # A run that stopped at the profile, as every run did before the use cases existed, is "unfinished".
-    status = "ready" if use_cases else "waiting" if state.interrupts else "unfinished"
+    # "waiting": paused for the review. A run that ended before its pack, as every run of an earlier version
+    # did, is "unfinished".
+    status = "ready" if state.values.get("discovery_pack") else "waiting" if state.interrupts else "unfinished"
     searches = sum(len(getattr(message, "tool_calls", [])) for message in state.values.get("messages", []))
     return {"sector": state.values.get("sector", ""), "status": status, "searches": searches, "use_cases": use_cases}
 
 
 @app.get("/conversations")
 def list_conversations() -> list[dict]:
-    # shortcut: one read of the stored state per conversation, upgrade to columns in the conversations table
-    # when the list grows long.
+    # HACK: one read of the stored state per conversation. Move these values to columns in the
+    # conversations table when the list grows long.
     rows = conversations.list_conversations(database_path())
     return [{**row, **describe_run(row["conversation_id"])} for row in rows]
 
@@ -108,8 +102,12 @@ def get_conversation(conversation_id: str) -> dict:
         "sector": state.values.get("sector", ""),
         "profile": state.values.get("profile", ""),
         "use_cases": state.values.get("use_cases", []),
+        "selected_ids": state.values.get("selected_ids", []),
+        "use_case_notes": state.values.get("use_case_notes", {}),
+        "review_notes": state.values.get("review_notes", ""),
+        "discovery_pack": state.values.get("discovery_pack"),
         "messages": [message_to_dict(message) for message in state.values.get("messages", [])],
-        "pending_tool_call": state.interrupts[0].value["tool_call"] if state.interrupts else None,
+        "waiting_for_review": bool(state.interrupts),
         # False while the run is paused, and also when it stopped half-way because of an error.
         "finished": not state.next,
     }
@@ -142,13 +140,20 @@ def stream_conversation(
         for chunk in get_graph().stream(graph_input, config, stream_mode="updates", version="v2"):
             for node, update in chunk["data"].items():
                 if node == "__interrupt__":
-                    yield {"type": "interrupt", "tool_call": update[0].value["tool_call"]}
+                    # The run waits for the review. The use cases were sent with the step before.
+                    yield {"type": "interrupt"}
                     return
                 update = update or {}
-                messages = [message_to_dict(message) for message in update.get("messages", [])]
-                # "profile" is filled by the last research step, "use_cases" by the step after it.
-                profile, use_cases = update.get("profile", ""), update.get("use_cases", [])
-                yield {"type": "step", "node": node, "messages": messages, "profile": profile, "use_cases": use_cases}
+                # Each result is filled by one step: the profile by the last research step, then the use cases,
+                # then the discovery pack.
+                yield {
+                    "type": "step",
+                    "node": node,
+                    "messages": [message_to_dict(message) for message in update.get("messages", [])],
+                    "profile": update.get("profile", ""),
+                    "use_cases": update.get("use_cases", []),
+                    "discovery_pack": update.get("discovery_pack"),
+                }
         yield {"type": "done"}
     except Exception as error:
         # The response has already started, so the failure is reported as an event instead of a status code.
@@ -156,8 +161,12 @@ def stream_conversation(
 
 
 @app.post("/conversations/{conversation_id}/resume")
-def resume_conversation(conversation_id: str, decision: Approve | Edit | Reject) -> dict:
-    if not get_graph().get_state(thread_config(conversation_id)).interrupts:
-        raise HTTPException(404, "This conversation is not waiting for approval")
-    pending_inputs[conversation_id] = Command(resume=decision.model_dump())
+def resume_conversation(conversation_id: str, review: Review) -> dict:
+    state = get_graph().get_state(thread_config(conversation_id))
+    if not state.interrupts:
+        raise HTTPException(404, "This conversation is not waiting for a review")
+    proposed_ids = {use_case["id"] for use_case in state.values.get("use_cases", [])}
+    if not proposed_ids.issuperset(review.selected_ids):
+        raise HTTPException(422, "A selected use case is not among the proposed ones")
+    pending_inputs[conversation_id] = Command(resume=review.model_dump())
     return {"conversation_id": conversation_id}

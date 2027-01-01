@@ -14,6 +14,7 @@
   --accent-line: #9ccfc2;
   --amber: #e2a83a;
   --amber-soft: #fdf0d9;
+  --amber-line: #f1d9a8;
   --amber-ink: #7a4e00;
   --danger: #b42318;
   --danger-soft: #fdecea;
@@ -44,6 +45,7 @@ a:hover { color: var(--accent-dark); }
 .stages button:disabled { color: var(--muted); }
 .stages button[aria-current] { border-color: var(--accent-line); background: var(--accent-soft); color: var(--accent-dark); font-weight: 600; }
 .stages span { font-size: 12px; font-variant-numeric: tabular-nums; }
+.stages .waiting:not(:disabled) { border-color: var(--amber); background: var(--amber-soft); color: var(--amber-ink); font-weight: 600; }
 
 button, input, select, textarea { font: inherit; color: inherit; }
 button { cursor: pointer; }

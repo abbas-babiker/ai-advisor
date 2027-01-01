@@ -24,26 +24,56 @@ USE_CASE = {
     "feasibility_reason": "The data exists.",
     "sources": ["https://example.com/cats", "https://invented.example/page"],
 }
+# The block of one use case in the pack. Its source is the link a search for "cats" returns.
+BLOCK = {
+    "use_case_id": "uc-1",
+    "hypothesis": "Forecasts would cut the days out of stock for the planners.",
+    "source": "https://example.com/cats",
+    "questions": [
+        {"stakeholder": "business owner", "question": "What does a day out of stock cost?"},
+        {"stakeholder": "data owner", "question": "Where is the sales history kept?"},
+        {"stakeholder": "IT", "question": "Which system places the orders?"},
+    ],
+    "data_items": ["Two years of sales history", "Stock levels per day", "Supplier lead times"],
+    "metric": "Days out of stock",
+}
+# The pack the fake model writes. "uc-9" is a use case that was never proposed.
+PACK = {
+    "agenda": [{"minutes": 60, "topic": "The use cases", "goal": "Pick one to prove."}],
+    "use_cases": [BLOCK, {**BLOCK, "use_case_id": "uc-9"}],
+    "proof_of_value_plan": {
+        "use_case_id": "uc-1",
+        "reason": "The data exists.",
+        "scope": "One product line",
+        "duration": "8 weeks",
+        "risks": ["Gaps in the history"],
+    },
+}
+REVIEW = {"selected_ids": ["uc-1"], "use_case_notes": {"uc-1": "Stress the cost."}, "review_notes": "45 minutes."}
 
 
 class FakeLLM(FakeMessagesListChatModel):
     # Every list of messages the graph sent to the model, in order.
     received: list = Field(default_factory=list)
     proposals: list = Field(default_factory=lambda: [USE_CASE])
-    # Every list of messages sent for the use case proposal, kept apart from the research calls above.
+    # Every list of messages sent for the use case proposal and for the pack, kept apart from the research calls above.
     proposal_requests: list = Field(default_factory=list)
+    pack_requests: list = Field(default_factory=list)
 
     # The fake model has no tool support. The canned responses already contain the tool calls.
     def bind_tools(self, tools, **kwargs):
         return self
 
-    # The fake model has no structured output either: the proposal step gets the canned use cases.
+    # The fake model has no structured output either: each of the two models gets its canned answer.
     def with_structured_output(self, schema, **kwargs):
-        def propose(messages):
-            self.proposal_requests.append(messages)
-            return schema(use_cases=self.proposals)
+        canned = {"UseCaseList": {"use_cases": self.proposals}, "DiscoveryPack": PACK}
+        requests = {"UseCaseList": self.proposal_requests, "DiscoveryPack": self.pack_requests}
 
-        return RunnableLambda(propose)
+        def answer(messages):
+            requests[schema.__name__].append(messages)
+            return schema(**canned[schema.__name__])
+
+        return RunnableLambda(answer)
 
     def _generate(self, messages, *args, **kwargs):
         self.received.append(messages)
@@ -79,12 +109,11 @@ def test_the_answer_without_a_tool_call_is_the_profile():
     graph = start_run([AIMessage("Profile.")])
 
     state = graph.get_state(CONFIG)
-    assert state.next == ()
     assert message_types(graph) == ["human", "ai"]
     assert state.values["profile"] == "Profile."
 
 
-def test_a_search_runs_without_approval_and_its_results_reach_the_llm():
+def test_a_search_runs_and_its_results_reach_the_llm():
     graph = start_run([AIMessage("", tool_calls=[TOOL_CALL]), AIMessage("Profile.")])
 
     state = graph.get_state(CONFIG)
