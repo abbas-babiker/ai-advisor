@@ -9,7 +9,7 @@ from pydantic import BaseModel, Field
 from app.state import AgentState
 from app.use_cases import found_links
 
-# A pack covers at most this many use cases. The others the consultant kept are listed as parked.
+# A pack covers at most this many use cases: the first ones the consultant kept. The others are listed as parked.
 MAX_COVERED = 3
 
 
@@ -58,13 +58,14 @@ Rules:
   holds its id. In every text, name a use case by its title, never by its id.
 - hypothesis: one sentence to test in the session. It says what the use case would improve and for
   whom, and rests on a fact from the research.
-- source: the link of the search result that holds that fact, copied exactly. Never invent a link.
+- source: the link of the search result or opened page that holds that fact, copied exactly. Never
+  invent a link.
 - questions: exactly three for each use case, in plain language. Tag each with who should answer
   it: business owner, data owner, IT or security.
 - data_items: exactly three for each use case: the data to ask for.
 - metric: one measurable metric for each use case. No baseline and no target: the consultant
   agrees those with the organization.
-- Never invent a number. Use a figure only when the search results give it. An estimate starts
+- Never invent a number. Use a figure only when the research gives it. An estimate starts
   with "Assumption:".
 - agenda: the session in order, with the minutes of each item. 60 minutes in total unless the
   notes say otherwise.
@@ -88,9 +89,10 @@ def human_review(state: AgentState) -> dict:
 
 def build_discovery_pack(state: AgentState, writer: Runnable) -> dict:
     """writer is the LLM with DiscoveryPack as its structured output."""
-    kept = [use_case for use_case in state["use_cases"] if use_case["id"] in state["selected_ids"]]
-    # The pack covers the kept use cases with the highest value, then the highest feasibility. The rest is parked.
-    kept.sort(key=lambda use_case: (-use_case["value_score"], -use_case["feasibility_score"]))
+    # The consultant's order decides: the use cases kept first are covered, the later ones are parked.
+    # dict.fromkeys drops an id that was sent twice and keeps the order.
+    by_id = {use_case["id"]: use_case for use_case in state["use_cases"]}
+    kept = [by_id[use_case_id] for use_case_id in dict.fromkeys(state["selected_ids"])]
     covered, parked = kept[:MAX_COVERED], kept[MAX_COVERED:]
     selection = {
         "use_cases": [{**use_case, "note": state["use_case_notes"].get(use_case["id"], "")} for use_case in covered],
@@ -100,6 +102,10 @@ def build_discovery_pack(state: AgentState, writer: Runnable) -> dict:
     # The selection is sent with the request and not stored in the messages: the state already holds it.
     request = HumanMessage("Write the discovery pack now.\n" + json.dumps(selection, ensure_ascii=False, indent=2))
     pack = writer.invoke([prompt, *state["messages"], request]).model_dump()
+    # A first proof for a use case the pack does not cover is an answer that does not fit: the step is tried again.
+    first_proof = pack["proof_of_value_plan"]["use_case_id"]
+    if first_proof not in [use_case["id"] for use_case in covered]:
+        raise ValueError(f"The proof of value plan names {first_proof}, which the pack does not cover")
 
     links = found_links(state["messages"])
     blocks = {}

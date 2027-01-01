@@ -6,7 +6,7 @@ from pydantic import ValidationError
 
 from app import main
 from app.agent import build_graph
-from tests.test_agent import TOOL_CALL, FakeLLM
+from tests.test_agent import READ_CALL, TOOL_CALL, FakeLLM
 
 REQUEST = main.ResearchRequest(organization="Acme", sector="Retail")
 
@@ -35,6 +35,16 @@ def test_stream_shows_the_search_and_the_profile_and_stops_at_the_review(convers
     assert nodes(events) == ["intake", "research", "tools", "research", "propose_use_cases", "interrupt"]
     assert "https://example.com/cats" in events[2]["messages"][0]["text"]
     assert [event["profile"] for event in events[:4]] == ["", "", "", "Profile."]
+
+
+def test_the_list_counts_searches_and_not_opened_pages(monkeypatch, conversation_id):
+    llm = FakeLLM(responses=[AIMessage("", tool_calls=[TOOL_CALL, READ_CALL]), AIMessage("Profile.")])
+    graph = build_graph(llm, InMemorySaver())
+    monkeypatch.setattr(main, "get_graph", lambda: graph)
+
+    stream_events(conversation_id)
+
+    assert main.list_conversations()[0]["searches"] == 1
 
 
 def test_get_conversation_returns_the_form_fields_the_messages_and_the_profile(conversation_id):

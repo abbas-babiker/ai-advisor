@@ -2,7 +2,7 @@ import type { ReactNode } from 'react'
 import Markdown from 'react-markdown'
 import type { DiscoveryPack, Review, UseCase } from './api.ts'
 import Icon from './Icon.tsx'
-import { addressOf, hostOf } from './steps.ts'
+import { addressOf, hostOf, usedPages } from './steps.ts'
 import type { Step } from './steps.ts'
 import './research.css'
 
@@ -66,11 +66,32 @@ function TimelineRow({ step }: { step: Step }) {
   )
 }
 
+function PageList({ pages }: { pages: Step[] }) {
+  return (
+    <ol className="sources">
+      {pages.map((step) => (
+        <li key={step.source}>
+          <span className="number">{step.source}</span>
+          <a href={step.link} target="_blank" rel="noreferrer">
+            {step.text}
+            <span className="meta">{addressOf(step.link ?? '')}</span>
+          </a>
+        </li>
+      ))}
+    </ol>
+  )
+}
+
 export default function Research({ run, errorMessage, stage, children }: Props) {
   const { organization, sector, status, steps, profile } = run
   const kept = run.review?.selected_ids.length ?? 0
   const sources = steps.filter((step) => step.kind === 'source')
   const searches = steps.filter((step) => step.kind === 'search').length
+  const reads = steps.filter((step) => step.kind === 'read').length
+  // The pages that something links to come first in "Pages found". The others follow.
+  const isUsed = usedPages(profile, run.useCases, run.pack)
+  const used = sources.filter((step) => isUsed(step.link ?? ''))
+  const others = sources.filter((step) => !isUsed(step.link ?? ''))
   const elapsed = steps.at(-1)?.time
   const running = status === 'running'
   const stopped = status === 'failed' || status === 'unfinished'
@@ -94,6 +115,7 @@ export default function Research({ run, errorMessage, stage, children }: Props) 
             {elapsed && <Counter label="Elapsed" value={elapsed} />}
             <Counter label="Searches" value={searches} />
             <Counter label="Pages found" value={sources.length} />
+            {reads > 0 && <Counter label="Pages read" value={reads} />}
             {run.useCases.length > 0 && <Counter label="Use cases" value={run.useCases.length} />}
             {kept > 0 && <Counter label="Kept" value={kept} />}
           </dl>
@@ -148,18 +170,11 @@ export default function Research({ run, errorMessage, stage, children }: Props) 
           <aside>
             <section className="panel">
               <h2>{running ? 'Pages found so far' : 'Pages found'}</h2>
-              <p className="meta">Every page the searches returned. The profile links to the ones it used.</p>
-              <ol className="sources">
-                {sources.map((step) => (
-                  <li key={step.source}>
-                    <span className="number">{step.source}</span>
-                    <a href={step.link} target="_blank" rel="noreferrer">
-                      {step.text}
-                      <span className="meta">{addressOf(step.link ?? '')}</span>
-                    </a>
-                  </li>
-                ))}
-              </ol>
+              <p className="meta">Every page the searches returned. "Used" are the ones the profile, a use case or the pack links to.</p>
+              {used.length > 0 && <h3>Used</h3>}
+              <PageList pages={used} />
+              {used.length > 0 && others.length > 0 && <h3>Also found</h3>}
+              <PageList pages={others} />
             </section>
             {!profile && !stopped && (
               <section className="panel">

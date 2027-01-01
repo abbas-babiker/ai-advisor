@@ -6,7 +6,7 @@ from pydantic import ValidationError
 from app import main
 from app.agent import build_graph
 from app.use_cases import UseCase
-from tests.test_agent import CONFIG, RESEARCH_INPUT, TOOL_CALL, USE_CASE, FakeLLM, message_types, start_run
+from tests.test_agent import CONFIG, READ_CALL, RESEARCH_INPUT, TOOL_CALL, USE_CASE, FakeLLM, message_types, start_run
 
 # conversation_id is a fixture: pytest finds it through this import.
 from tests.test_main import conversation_id, stream_events  # noqa: F401
@@ -27,6 +27,16 @@ def test_a_use_case_is_kept_when_none_of_its_links_was_found():
     assert graph.get_state(CONFIG).values["use_cases"][0]["sources"] == []
 
 
+def test_a_link_to_a_page_that_was_opened_counts_as_found():
+    opened = {**USE_CASE, "sources": [READ_CALL["args"]["link"]]}
+    llm = FakeLLM(responses=[AIMessage("", tool_calls=[READ_CALL]), AIMessage("Profile.")], proposals=[opened])
+    graph = build_graph(llm, InMemorySaver())
+
+    graph.invoke(RESEARCH_INPUT, CONFIG)
+
+    assert graph.get_state(CONFIG).values["use_cases"][0]["sources"] == ["https://example.com/report"]
+
+
 def test_the_proposal_request_holds_the_research_and_is_not_stored():
     llm = FakeLLM(responses=SEARCH_THEN_PROFILE)
     graph = build_graph(llm, InMemorySaver())
@@ -45,6 +55,16 @@ def test_the_proposal_request_holds_the_research_and_is_not_stored():
 def test_a_score_outside_1_to_5_is_refused():
     with pytest.raises(ValidationError):
         UseCase(**{**USE_CASE, "value_score": 6})
+
+
+def test_use_cases_that_do_not_fit_the_model_are_asked_three_times():
+    llm = FakeLLM(responses=[AIMessage("Profile.")], proposals=[{**USE_CASE, "value_score": 6}])
+    graph = build_graph(llm, InMemorySaver())
+
+    with pytest.raises(ValidationError):
+        graph.invoke(RESEARCH_INPUT, CONFIG)
+
+    assert len(llm.proposal_requests) == 3
 
 
 def test_the_stream_the_stored_conversation_and_the_list_carry_the_use_cases(conversation_id):  # noqa: F811
