@@ -2,9 +2,12 @@
 
 An AI agent that prepares a consultant for a first discovery session with an organization.
 
-**This version (0.3.0)**: enter an organization, watch the agent search the web, and get a short
+**This version (0.4.0)**: enter an organization, watch the agent search the web, and get a short
 profile in which every fact links to its source, followed by 5 to 8 AI use cases, each scored on
-business value and feasibility and linked to its sources.
+business value and feasibility and linked to its sources. The run then waits for you: keep the
+use cases worth discussing, add notes, and the agent writes the discovery pack for the meeting,
+with an agenda, one block per use case (a hypothesis with its source, three questions, three data
+items, one metric) and a proof of value plan.
 
 - **Agent**: a LangGraph graph with an intake step, a research loop (one LLM node and one web
   search tool), a limit on the number of search rounds, a system prompt with the agent's rules,
