@@ -10,9 +10,10 @@ business value and feasibility and linked to its sources.
   search tool), a limit on the number of search rounds, a system prompt with the agent's rules,
   and a step that proposes scored AI use cases as structured output.
 - **Backend**: a FastAPI app that stores the runs and streams the agent steps to the browser.
-- **Frontend**: one React page with two views: the list of discoveries with the form that starts
-  a new one, and the view of one run. A run has two stages, chosen in the header: the research
-  (live timeline, pages found, profile) and the proposed use cases as cards.
+- **Frontend**: one React page with two views: the list of discoveries with a card that opens the
+  form for a new one, and the view of one run. A run has two stages, chosen in the header: the research
+  (live timeline, pages found, profile) and the proposed use cases as cards. The views also fit
+  a phone screen.
 
 ## How it works
 
@@ -72,7 +73,7 @@ make dev
 ```
 
 This starts the backend on http://localhost:8000 and the page on http://localhost:5173.
-Open the page, type an organization and press "Start research".
+Open the page, press "New discovery", type an organization and press "Start research".
 Press Ctrl+C to stop both.
 
 The agent also runs from the command line, without the backend or the page:
@@ -121,7 +122,7 @@ backend/app/
 backend/tests/
 frontend/src/
   App.tsx           the page: state, event handling, the header and the stage navigation
-  Home.tsx          the list of discoveries and the form that starts one
+  Home.tsx          the list of discoveries and the dialog with the form that starts one
   Research.tsx      one run: status and counters, and the research stage (timeline, pages found, profile)
   UseCases.tsx      the use cases stage: one card per proposed use case
   Approval.tsx      the Approve / Edit / Reject panel (only with the approval step on)
