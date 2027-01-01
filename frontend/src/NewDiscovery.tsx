@@ -55,7 +55,7 @@ export default function NewDiscovery({ busy, error, onStart }: Props) {
       <button type="button" className="card-new" onClick={open}>
         <span className="plus"><Icon name="plus" size={18} /></span>
         <strong>New discovery</strong>
-        <span>Name the organization. The agent researches it on the web, writes a sourced profile and proposes AI use cases.</span>
+        <span>Name the organization. The agent researches it on the web and proposes AI use cases. You keep the ones worth discussing, and it writes the discovery pack.</span>
       </button>
       {/* A modal dialog of the browser: it keeps the focus inside and closes with Escape. */}
       <dialog ref={dialog} className="modal" aria-labelledby="new-discovery">

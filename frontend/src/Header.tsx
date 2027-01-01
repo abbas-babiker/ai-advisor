@@ -1,33 +1,36 @@
 // The header of the app: its name, and for an open run the way back and the stage navigation.
 import Icon, { Logo } from './Icon.tsx'
-import type { Stage } from './Research.tsx'
+import type { Run, Stage } from './Research.tsx'
 
+// The home view passes nothing: the header then shows the name of the app only.
 type Props = {
-  // False on the home view: the header then shows the name of the app only.
-  inRun: boolean
-  running: boolean
-  stage: Stage
-  hasUseCases: boolean
-  onHome: () => void
-  onStage: (stage: Stage) => void
+  run?: Run
+  stage?: Stage
+  onHome?: () => void
+  onStage?: (stage: Stage) => void
 }
 
-export default function Header({ inRun, running, stage, hasUseCases, onHome, onStage }: Props) {
+export default function Header({ run, stage, onHome, onStage }: Props) {
+  const reviewed = run?.pack != null
   return (
     <header className="top">
       <span className="brand"><Logo />AI Use Case Advisor</span>
-      {inRun && (
+      {run && (
         <>
           {/* A run that is streaming belongs to this view, so the way back opens when it ends. */}
-          <button type="button" className="back" disabled={running} onClick={onHome}>
+          <button type="button" className="back" disabled={run.status === 'running'} onClick={onHome}>
             <Icon name="back" />All discoveries
           </button>
           <nav className="stages" aria-label="Run stages">
-            <button type="button" aria-current={stage === 'research' ? 'step' : undefined} onClick={() => onStage('research')}>
-              {hasUseCases ? <Icon name="check" /> : <span>1</span>}Research
+            <button type="button" aria-current={stage === 'research' ? 'step' : undefined} onClick={() => onStage?.('research')}>
+              {run.useCases.length ? <Icon name="check" /> : <span>1</span>}Research
             </button>
-            <button type="button" aria-current={stage === 'use_cases' ? 'step' : undefined} disabled={!hasUseCases} onClick={() => onStage('use_cases')}>
-              <span>2</span>Use cases
+            {/* Amber while the run is paused for the review. */}
+            <button type="button" className={run.status === 'waiting' ? 'waiting' : ''} aria-current={stage === 'review' ? 'step' : undefined} disabled={!run.useCases.length} onClick={() => onStage?.('review')}>
+              {reviewed ? <Icon name="check" /> : <span>2</span>}Your review
+            </button>
+            <button type="button" aria-current={stage === 'pack' ? 'step' : undefined} disabled={!reviewed} onClick={() => onStage?.('pack')}>
+              <span>3</span>Discovery pack
             </button>
           </nav>
         </>

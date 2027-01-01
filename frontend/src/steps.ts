@@ -58,10 +58,25 @@ export function stepsFromMessages(messages: AgentMessage[], earlier: Step[] = []
   return steps
 }
 
-// The proposal step adds no message, so its row is built from the number of use cases. No row when there are none.
+// The steps after the research add no message, so their rows are built from their results.
+// Each of the three functions returns no row when its result is not there yet.
 export function proposalSteps(useCases: number, time = ''): Step[] {
   const text = `Proposed ${useCases} use case${useCases === 1 ? '' : 's'}`
   return useCases ? [{ kind: 'profile', label: 'Use cases', text, time }] : []
+}
+
+export function reviewSteps(kept: number, proposed: number, time = ''): Step[] {
+  return kept ? [{ kind: 'review', label: 'Your review', text: `Kept ${kept} of ${proposed} use cases`, time }] : []
+}
+
+export function packSteps(written: boolean, time = ''): Step[] {
+  return written ? [{ kind: 'profile', label: 'Discovery pack', text: 'Wrote the discovery pack', time }] : []
+}
+
+// The title of a page the research found, by its link. Links are compared without a trailing slash, as the backend does.
+export function pageTitle(steps: Step[], link: string): string {
+  const bare = (one: string) => one.replace(/\/$/, '')
+  return steps.find((step) => step.kind === 'source' && bare(step.link ?? '') === bare(link))?.text ?? hostOf(link)
 }
 
 export function hostOf(link: string): string {

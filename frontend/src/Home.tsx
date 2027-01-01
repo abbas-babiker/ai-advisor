@@ -4,7 +4,7 @@ import Icon from './Icon.tsx'
 import NewDiscovery from './NewDiscovery.tsx'
 
 // What the pill of a card says for each status of a run.
-const STATUS_TEXT = { ready: 'Use cases ready', waiting: 'Waiting for you', unfinished: 'Not finished' }
+const STATUS_TEXT = { ready: 'Discovery pack ready', waiting: 'Waiting for you', unfinished: 'Not finished' }
 
 type Props = {
   conversations: ConversationSummary[]
@@ -42,7 +42,7 @@ export default function Home({ conversations, busy, error, onStart, onOpen, onDe
       <div className="intro">
         <span className="meta">{today}</span>
         <h1>Your discoveries</h1>
-        <p>One block per organization you are preparing to meet. Open one to follow the research and read its use cases.</p>
+        <p>One block per organization you are preparing to meet. Open one to follow the research, choose its use cases and read its discovery pack.</p>
       </div>
       <div className="grid">
         <NewDiscovery busy={busy} error={error} onStart={onStart} />
@@ -87,7 +87,7 @@ export default function Home({ conversations, busy, error, onStart, onOpen, onDe
         {}
         <form method="dialog">
           <h2 id="delete-discovery">Delete this discovery?</h2>
-          <p>{toDelete?.title}: its research, profile and use cases are removed. This cannot be undone.</p>
+          <p>{toDelete?.title}: its research, profile, use cases and discovery pack are removed. This cannot be undone.</p>
           <div className="actions">
             <button className="button outline">Cancel</button>
             <button className="button danger" onClick={() => toDelete && onDelete(toDelete.conversation_id)}>Delete</button>

@@ -19,8 +19,30 @@ export type UseCase = {
   sources: string[]
 }
 
-// "ready": the use cases are proposed. "waiting": paused for the review.
-// "unfinished": still running, or it stopped before the use cases. "use_cases" is how many were proposed.
+export type Review = { selected_ids: string[]; use_case_notes: Record<string, string>; review_notes: string }
+
+// One use case in the discovery pack: a hypothesis with the page it rests on ("" when none was found),
+// three questions, three data items and one metric.
+export type PackBlock = {
+  use_case_id: string
+  hypothesis: string
+  source: string
+  questions: { stakeholder: string; question: string }[]
+  data_items: string[]
+  metric: string
+}
+
+// The discovery pack. It covers three of the kept use cases at most, one block each, and names the other
+// kept ones as parked. A use case is named by its id.
+export type DiscoveryPack = {
+  agenda: { minutes: number; topic: string; goal: string }[]
+  use_cases: PackBlock[]
+  parked_ids: string[]
+  proof_of_value_plan: { use_case_id: string; reason: string; scope: string; duration: string; risks: string[] }
+}
+
+// "ready": the discovery pack is written. "waiting": paused for the review.
+// "unfinished": still running, or it stopped before the pack. "use_cases" is how many were proposed.
 export type ConversationSummary = {
   conversation_id: string
   title: string
@@ -37,15 +59,21 @@ export type StoredConversation = {
   sector: string
   profile: string
   use_cases: UseCase[]
+  // The review as it was sent: empty until the consultant confirms it.
+  selected_ids: string[]
+  use_case_notes: Record<string, string>
+  review_notes: string
+  discovery_pack: DiscoveryPack | null
   messages: AgentMessage[]
   // True while the run is paused for the consultant's review of the use cases.
   waiting_for_review: boolean
   finished: boolean
 }
 
-// "profile" is empty until the step that ends the research, "use_cases" until the step after it.
+// Each result comes with one step: the profile with the step that ends the research, then the use cases,
+// and after the review the discovery pack. "interrupt" means the run waits for the review.
 export type StreamEvent =
-  | { type: 'step'; node: string; messages: AgentMessage[]; profile: string; use_cases: UseCase[] }
+  | { type: 'step'; node: string; messages: AgentMessage[]; profile: string; use_cases: UseCase[]; discovery_pack: DiscoveryPack | null }
   | { type: 'interrupt' }
   | { type: 'done' }
   | { type: 'error'; message: string }
@@ -81,6 +109,11 @@ export async function deleteConversation(conversationId: string): Promise<void> 
 
 export async function startConversation(request: ResearchRequest): Promise<string> {
   return (await postJson('/conversations', request)).conversation_id
+}
+
+// After this call the run is ready to continue: open the stream again to see the rest.
+export async function resumeConversation(conversationId: string, review: Review): Promise<void> {
+  await postJson(`/conversations/${conversationId}/resume`, review)
 }
 
 export function streamConversation(conversationId: string, onEvent: (event: StreamEvent) => void): void {
