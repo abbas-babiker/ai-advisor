@@ -1,34 +1,44 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import * as api from './api.ts'
-import type { ConversationSummary, Decision, StreamEvent, ToolCall } from './api.ts'
+import type { ConversationSummary, Decision, ResearchRequest, StreamEvent, ToolCall } from './api.ts'
 import Approval from './Approval.tsx'
-import Panels, { toChatMessages } from './Panels.tsx'
-import type { ChatMessage } from './Panels.tsx'
-import Sidebar from './Sidebar.tsx'
-import { describeDecision, describeMessage, formatToolCall, stepsFromMessages } from './steps.ts'
+import Home from './Home.tsx'
+import Icon, { Logo } from './Icon.tsx'
+import Research from './Research.tsx'
+import type { RunStatus } from './Research.tsx'
+import { describeDecision, stepsFromMessages } from './steps.ts'
 import type { Step } from './steps.ts'
 
 function idFromAddressBar(): string {
   return window.location.pathname.match(/^\/conversation\/([^/]+)/)?.[1] ?? ''
 }
 
-export default function App() {
-  const [input, setInput] = useState('')
-  const [messages, setMessages] = useState<ChatMessage[]>([])
-  const [steps, setSteps] = useState<Step[]>([])
-  const [running, setRunning] = useState(false)
-  const [conversations, setConversations] = useState<ConversationSummary[]>([])
-  // The current conversation. It starts from the address bar (/conversation/<id>), so a reload keeps it.
-  const [conversationId, setConversationId] = useState(idFromAddressBar)
-  // The tool call waiting for a decision. While it is set, the conversation is paused.
-  const [pendingCall, setPendingCall] = useState<ToolCall | null>(null)
+function messageOf(error: unknown): string {
+  return error instanceof Error ? error.message : String(error)
+}
 
-  // Keeps the address bar in step with the current conversation.
+export default function App() {
+  const [conversations, setConversations] = useState<ConversationSummary[]>([])
+  // The run on screen. It starts from the address bar (/conversation/<id>), so a reload keeps it.
+  // Without an id the page shows the home view.
+  const [conversationId, setConversationId] = useState(idFromAddressBar)
+  const [organization, setOrganization] = useState('')
+  const [sector, setSector] = useState('')
+  const [profile, setProfile] = useState('')
+  const [steps, setSteps] = useState<Step[]>([])
+  const [status, setStatus] = useState<RunStatus>('loading')
+  const [errorMessage, setErrorMessage] = useState('')
+  // The tool call waiting for a decision. Only set when the approval step is switched on in the backend.
+  const [pendingCall, setPendingCall] = useState<ToolCall | null>(null)
+  // When the run on screen was started in this browser, for the times in the timeline. 0 for a run loaded from the server.
+  const startedAt = useRef(0)
+
+  // Keeps the address bar in step with the run on screen.
   useEffect(() => {
     window.history.replaceState(null, '', conversationId ? `/conversation/${conversationId}` : '/')
   }, [conversationId])
 
-  // On page load: fill the sidebar and reopen the conversation named in the address bar.
+  // On page load: fill the home view and reopen the run named in the address bar.
   useEffect(() => {
     refreshConversations()
     if (conversationId) openConversation(conversationId)
@@ -38,122 +48,110 @@ export default function App() {
     api.listConversations().then(setConversations, () => setConversations([]))
   }
 
-  function addStep(node: string, detail: string) {
-    setSteps((current) => [...current, { node, detail }])
+  function elapsed(): string {
+    if (!startedAt.current) return ''
+    const seconds = Math.floor((Date.now() - startedAt.current) / 1000)
+    return `${String(Math.floor(seconds / 60)).padStart(2, '0')}:${String(seconds % 60).padStart(2, '0')}`
+  }
+
+  function showRun(run: { organization: string; sector: string; profile: string; steps: Step[]; status: RunStatus }) {
+    setOrganization(run.organization)
+    setSector(run.sector)
+    setProfile(run.profile)
+    setSteps(run.steps)
+    setStatus(run.status)
+    setErrorMessage('')
+    setPendingCall(null)
   }
 
   function handleEvent(event: StreamEvent) {
     if (event.type === 'step') {
       // The decision was already added to the timeline when the button was clicked.
       if (event.node === 'approval') return
-      event.messages.forEach((message) => addStep(event.node, describeMessage(message)))
-      setMessages((current) => [...current, ...toChatMessages(event.messages)])
+      setSteps((current) => [...current, ...stepsFromMessages(event.messages, current, elapsed())])
+      if (event.profile) setProfile(event.profile)
     } else if (event.type === 'interrupt') {
-      addStep('approval', `waiting for approval of ${formatToolCall(event.tool_call)}`)
       setPendingCall(event.tool_call)
-      setRunning(false)
+      setStatus('waiting')
     } else {
-      addStep('run', event.type === 'done' ? 'finished' : `failed: ${event.message}`)
-      setRunning(false)
-      // After a failure the conversation cannot take another question, so the next one starts a new conversation.
-      if (event.type === 'error') setConversationId('')
+      setStatus(event.type === 'done' ? 'ready' : 'failed')
+      if (event.type === 'error') setErrorMessage(event.message)
+      refreshConversations()
     }
   }
 
-  function reportFailure(error: unknown) {
-    handleEvent({ type: 'error', message: error instanceof Error ? error.message : String(error) })
-  }
-
-  async function submit(message: string) {
-    const userMessage: ChatMessage = { role: 'user', text: message }
-    setInput('')
-    setRunning(true)
-    // With an id this is a follow-up: it goes to the same conversation, so the agent still has the earlier messages.
-    // Without one, a new conversation starts and the page is cleared.
-    setMessages((current) => (conversationId ? [...current, userMessage] : [userMessage]))
-    setSteps((current) => (conversationId ? [...current, { node: 'user', detail: 'asked a follow-up question' }] : []))
+  async function start(request: ResearchRequest) {
+    setStatus('running')
+    setErrorMessage('')
     try {
-      if (conversationId) await api.sendMessage(conversationId, message)
-      const activeId = conversationId || (await api.startConversation(message))
-      setConversationId(activeId)
-      if (!conversationId) refreshConversations()
-      api.streamConversation(activeId, handleEvent)
+      const id = await api.startConversation(request)
+      startedAt.current = Date.now()
+      showRun({ ...request, profile: '', steps: [], status: 'running' })
+      setConversationId(id)
+      api.streamConversation(id, handleEvent)
     } catch (error) {
-      reportFailure(error)
+      // Still on the home view: the form shows the message.
+      setStatus('failed')
+      setErrorMessage(messageOf(error))
     }
   }
 
   async function decide(decision: Decision) {
-    addStep('approval', describeDecision(decision))
+    setSteps((current) => [...current, { kind: 'review', label: 'Your decision', text: describeDecision(decision), time: elapsed() }])
     setPendingCall(null)
-    setRunning(true)
+    setStatus('running')
     try {
       await api.resumeConversation(conversationId, decision)
       api.streamConversation(conversationId, handleEvent)
     } catch (error) {
-      reportFailure(error)
+      handleEvent({ type: 'error', message: messageOf(error) })
     }
   }
 
-  // Loads a stored conversation from the server, including a tool call that is still waiting for a decision.
+  // Loads a stored run from the server, including a tool call that is still waiting for a decision.
   async function openConversation(id: string) {
-    startNewConversation()
-    setRunning(true)
+    startedAt.current = 0
+    showRun({ organization: '', sector: '', profile: '', steps: [], status: 'loading' })
+    setConversationId(id)
     try {
       const stored = await api.fetchConversation(id)
-      const waitingCall = stored.pending_tool_call
-      setMessages(toChatMessages(stored.messages))
-      setSteps(stepsFromMessages(stored.messages))
-      setPendingCall(waitingCall)
-      if (waitingCall) addStep('approval', `waiting for approval of ${formatToolCall(waitingCall)}`)
-      // A conversation that stopped half-way cannot take another question, so the next one starts a new conversation.
-      if (stored.finished || waitingCall) setConversationId(id)
-      else addStep('run', 'did not finish')
-      setRunning(false)
+      const waiting = stored.pending_tool_call !== null
+      const status = waiting ? 'waiting' : stored.profile ? 'ready' : 'unfinished'
+      showRun({ ...stored, steps: stepsFromMessages(stored.messages), status })
+      setPendingCall(stored.pending_tool_call)
     } catch (error) {
-      reportFailure(error)
+      handleEvent({ type: 'error', message: messageOf(error) })
     }
   }
 
-  function startNewConversation() {
+  function goHome() {
     setConversationId('')
-    setMessages([])
-    setSteps([])
-    setPendingCall(null)
+    setErrorMessage('')
+    refreshConversations()
   }
 
-  // While a tool call waits for a decision, the conversation cannot take a new question.
-  const canSend = !running && !pendingCall && input.trim() !== ''
-  const statusText = pendingCall ? 'Paused: waiting for approval' : running ? 'The agent is working…' : 'Ready'
-
+  const running = status === 'running'
   return (
-    <div className="layout">
-      <Sidebar
-        conversations={conversations}
-        currentConversationId={conversationId}
-        disabled={running}
-        onOpen={openConversation}
-        onNew={startNewConversation}
-      />
-      <main>
-        <h1>AI agent skeleton</h1>
-        <form
-          onSubmit={(event) => {
-            event.preventDefault()
-            if (canSend) submit(input.trim())
-          }}
-        >
-          <label htmlFor="question">Ask the agent</label>
-          <input id="question" value={input} onChange={(event) => setInput(event.target.value)} autoComplete="off" />
-          <button disabled={!canSend}>Send</button>
-        </form>
-        <p className="status" role="status">
-          {statusText}
-        </p>
-        {/* The key gives each approval request a fresh form, so an earlier edit does not leak into the next one. */}
-        {pendingCall && <Approval key={pendingCall.id} toolCall={pendingCall} onDecide={decide} />}
-        <Panels messages={messages} steps={steps} />
-      </main>
+    <div className="app">
+      <header className="top">
+        <span className="brand"><Logo />AI Use Case Advisor</span>
+        {conversationId ? (
+          // A run that is streaming belongs to this view, so the way back opens when it ends.
+          <button type="button" className="back" disabled={running} onClick={goHome}>
+            <Icon name="back" />All discoveries
+          </button>
+        ) : (
+          <a className="button new" href="#new"><Icon name="plus" />New discovery</a>
+        )}
+      </header>
+      {conversationId ? (
+        <Research organization={organization} sector={sector} status={status} errorMessage={errorMessage} steps={steps} profile={profile}>
+          {/* The key gives each approval request a fresh form, so an earlier edit does not leak into the next one. */}
+          {pendingCall && <Approval key={pendingCall.id} toolCall={pendingCall} onDecide={decide} />}
+        </Research>
+      ) : (
+        <Home conversations={conversations} busy={running} error={errorMessage} onStart={start} onOpen={openConversation} />
+      )}
     </div>
   )
 }

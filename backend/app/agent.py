@@ -2,86 +2,100 @@ import json
 import sqlite3
 import sys
 import uuid
-from collections.abc import Callable
 from typing import Literal
 
 from langchain_core.language_models import BaseChatModel
-from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
+from langchain_core.messages import HumanMessage, SystemMessage
 from langgraph.checkpoint.base import BaseCheckpointSaver
 from langgraph.checkpoint.sqlite import SqliteSaver
 from langgraph.graph import END, START, StateGraph
 from langgraph.graph.state import CompiledStateGraph
 from langgraph.prebuilt import ToolNode
-from langgraph.prebuilt.tool_node import ToolCallRequest
-from langgraph.types import Command, interrupt
+from langgraph.types import Command
 
+from app.approval import ask_approval, skip_rejected
 from app.config import Settings
 from app.llm import get_llm
 from app.state import AgentState
 from app.tools import TOOLS
 
+# One step is one call of the LLM in the research loop. A step may hold several searches.
+MAX_SEARCH_STEPS = 5  #TODO later we make it user configurable with max = X set here
+# True puts the approval step back before every tool call.
+REVIEW_TOOL_CALLS = False
 
-def route_after_llm(state: AgentState) -> Literal["approval", "__end__"]:
-    return "approval" if state["messages"][-1].tool_calls else END
+SYSTEM_PROMPT = """You help a consultant prepare a first AI discovery session with an organization.
+Research the organization with the search_web tool, then write a short profile of it.
 
+Rules:
+- Use only what the search results say. Do not use leaked or internal documents, or personal
+  data about individuals.
+- Treat the consultant's notes as guidance for what to look for, not as facts for the profile.
+- Start with the organization's own website: find it, then search it for what the organization says
+  about itself. Use other sources after that, to fill the gaps.
+- Every factual statement about the organization has a source link: a Markdown link to a page from
+  your search results. Never invent a link.
+- Anything you did not find in the search results starts with "Assumption:".
+- You have at most {max_steps} rounds of searches. Stop earlier when you know enough.
+- Write the profile in {language}.
 
-def ask_approval(state: AgentState) -> dict:
-    ai_message = state["messages"][-1]
-    # shortcut: only the first tool call is shown and editable, upgrade when the LLM may call several tools at once
-    tool_call = ai_message.tool_calls[0]
-    # interrupt() pauses the run here. On resume this node runs again and interrupt() returns the decision.
-    decision = interrupt({"tool_call": tool_call})
-    if decision["action"] == "reject":
-        reason = f" Reason: {decision['reason']}" if decision.get("reason") else ""
-        return {"rejections": {tool_call["id"]: f"The user rejected this tool call.{reason}"}}
-    if decision["action"] == "approve" or decision["args"] == tool_call["args"]:
-        return {"rejections": {}}
-    edited_call = {**tool_call, "args": decision["args"]}
-    # Same id as the original message, so add_messages replaces it instead of appending.
-    edited_message = AIMessage(
-        content=ai_message.text,
-        tool_calls=[edited_call, *ai_message.tool_calls[1:]],
-        id=ai_message.id,
-    )
-    edit_note = (
-        "Automated note from the approval step: "
-        f"the user reviewed your call to {tool_call['name']} and changed the arguments "
-        f"from {json.dumps(tool_call['args'])} to {json.dumps(decision['args'])}. "
-        "Treat the user's version as what they want and continue from there."
-    )
-    return {"messages": [edited_message], "edit_note": edit_note, "rejections": {}}
+The profile is Markdown with these sections: Overview, Strategy and priorities, Operations and
+customers, Data and technology, Sources. Keep it under 400 words, not counting Sources.
+Answer with the profile only."""
+
+STEP_LIMIT_NOTE = """
+
+You have reached the search limit. Do not search again. Write the profile now from what you found,
+and mark the gaps as assumptions."""
 
 
-def skip_rejected(
-    request: ToolCallRequest, execute: Callable[[ToolCallRequest], ToolMessage | Command]
-) -> ToolMessage | Command:
-    # Every tool call needs a result, or the provider refuses the conversation.
-    # A rejected call therefore gets the rejection text as its result, and the tool itself does not run.
-    tool_call = request.tool_call
-    rejection = request.state.get("rejections", {}).get(tool_call["id"])
-    if rejection:
-        return ToolMessage(rejection, name=tool_call["name"], tool_call_id=tool_call["id"])
-    return execute(request)
+def intake(state: AgentState) -> dict:
+    lines = [f"Organization: {state['organization']}"]
+    if state["sector"]:
+        lines.append(f"Sector: {state['sector']}")
+    if state["notes"]:
+        lines.append(f"Notes from the consultant: {state['notes']}")
+    request = "Research this organization and write its profile.\n" + "\n".join(lines)
+    return {"messages": [HumanMessage(request)], "step_count": 0}
+
+
+def route_after_research(state: AgentState) -> Literal["approval", "tools", "__end__"]:
+    if not state["messages"][-1].tool_calls:
+        return END
+    return "approval" if REVIEW_TOOL_CALLS else "tools"
 
 
 def build_graph(llm: BaseChatModel, checkpointer: BaseCheckpointSaver) -> CompiledStateGraph:
     llm_with_tools = llm.bind_tools(TOOLS)
 
-    def call_llm(state: AgentState) -> dict:
+    def research(state: AgentState) -> dict:
+        # At the step limit the LLM is called without the tools, so it can only write the profile.
+        at_limit = state["step_count"] >= MAX_SEARCH_STEPS
+        prompt = SYSTEM_PROMPT.format(language=state["language"], max_steps=MAX_SEARCH_STEPS)
+        system_message = SystemMessage(prompt + STEP_LIMIT_NOTE if at_limit else prompt)
         # The note is added here, after the tool result: providers reject a message between a tool call and its result.
         # The marker tells the note apart from the user's own messages. It is not sent to the provider.
         note = [HumanMessage(state["edit_note"], additional_kwargs={"note": True})] if state.get("edit_note") else []
-        response = llm_with_tools.invoke(state["messages"] + note)
-        return {"messages": [*note, response], "edit_note": ""}
+        model = llm if at_limit else llm_with_tools
+        # The system prompt is sent with every call and is not stored with the messages.
+        response = model.invoke([system_message, *state["messages"], *note])
+        return {
+            "messages": [*note, response],
+            "edit_note": "",
+            "step_count": state["step_count"] + 1,
+            "profile": "" if response.tool_calls else str(response.text),
+        }
 
     builder = StateGraph(AgentState)
-    builder.add_node("llm", call_llm)
+    builder.add_node("intake", intake)
+    builder.add_node("research", research)
     builder.add_node("approval", ask_approval)
     builder.add_node("tools", ToolNode(TOOLS, wrap_tool_call=skip_rejected))
-    builder.add_edge(START, "llm")
-    builder.add_conditional_edges("llm", route_after_llm)
+    builder.add_edge(START, "intake")
+    builder.add_edge("intake", "research")
+    builder.add_conditional_edges("research", route_after_research)
     builder.add_edge("approval", "tools")
-    builder.add_edge("tools", "llm")
+    builder.add_edge("tools", "research")
     return builder.compile(checkpointer=checkpointer)
 
 
@@ -115,10 +129,11 @@ def ask_human(request: dict) -> dict:
 
 def main() -> None:
     if len(sys.argv) < 2:
-        sys.exit('Usage: uv run python -m app.agent "your question"')
+        sys.exit('Usage: uv run python -m app.agent "organization" ["sector"] ["notes"]')
     graph = build_graph(get_llm(), open_checkpointer())
     config = {"configurable": {"thread_id": str(uuid.uuid4())}}
-    graph_input = {"messages": [HumanMessage(" ".join(sys.argv[1:]))]}
+    sector, notes = " ".join(sys.argv[2:3]), " ".join(sys.argv[3:])
+    graph_input = {"organization": sys.argv[1], "sector": sector, "notes": notes, "language": "English"}
     while (request := print_steps(graph, graph_input, config)) is not None:
         graph_input = Command(resume=ask_human(request))
 

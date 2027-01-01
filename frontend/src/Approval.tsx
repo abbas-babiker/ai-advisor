@@ -25,12 +25,12 @@ export default function Approval({ toolCall, onDecide }: Props) {
   }
 
   return (
-    <section className="approval">
+    <section className="panel approval">
       <h2>Approval needed</h2>
       <p>
         The agent wants to call <code>{toolCall.name}</code>. Approve it, change the arguments first, or reject it.
       </p>
-      <label htmlFor="arguments">Arguments (JSON)</label>
+      <label className="field" htmlFor="arguments">Arguments (JSON)</label>
       <textarea
         id="arguments"
         rows={4}
@@ -43,16 +43,16 @@ export default function Approval({ toolCall, onDecide }: Props) {
           {error}
         </p>
       )}
-      <label htmlFor="reason">Reason, if you reject (optional)</label>
+      <label className="field" htmlFor="reason">Reason, if you reject (optional)</label>
       <input id="reason" value={reason} onChange={(event) => setReason(event.target.value)} autoComplete="off" />
       <div className="actions">
-        <button type="button" onClick={() => onDecide({ action: 'approve' })}>
+        <button type="button" className="button" onClick={() => onDecide({ action: 'approve' })}>
           Approve
         </button>
-        <button type="button" className="secondary" onClick={sendEdit}>
+        <button type="button" className="button outline" onClick={sendEdit}>
           Run with edits
         </button>
-        <button type="button" className="danger" onClick={() => onDecide({ action: 'reject', reason: reason.trim() })}>
+        <button type="button" className="button danger" onClick={() => onDecide({ action: 'reject', reason: reason.trim() })}>
           Reject
         </button>
       </div>

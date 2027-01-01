@@ -1,31 +1,70 @@
-// The wording of the "Agent steps" timeline.
+// Turns the agent's messages into the rows of the timeline.
 import type { AgentMessage, Decision, ToolCall } from './api.ts'
 
-export type Step = { node: string; detail: string }
+export type StepKind = 'request' | 'search' | 'source' | 'profile' | 'note' | 'review'
 
-// Which part of the system produced a message of each role.
-const NODE_OF_ROLE = { human: 'user', ai: 'llm', tool: 'tools', note: 'llm' }
+// "time" is the time since the run started, empty for a run loaded from the server.
+// A "source" row is one search result: "source" is its number and "link" its address.
+export type Step = { kind: StepKind; label: string; text: string; time: string; link?: string; source?: number }
+
+type SearchResult = { title: string; link: string }
 
 export function formatToolCall(toolCall: ToolCall): string {
   return `${toolCall.name}(${JSON.stringify(toolCall.args)})`
 }
 
-export function describeMessage(message: AgentMessage): string {
-  if (message.role === 'human') return 'asked a question'
-  if (message.role === 'note') return 'told the LLM that the tool call was edited'
-  if (message.role === 'tool') return `returned: ${message.text}`
-  if (message.tool_calls.length > 0) return `asked for ${message.tool_calls.map(formatToolCall).join(', ')}`
-  return 'answered'
-}
-
 export function describeDecision(decision: Decision): string {
-  if (decision.action === 'approve') return 'approved by you'
-  if (decision.action === 'edit') return `changed by you to ${JSON.stringify(decision.args)}`
-  return decision.reason ? `rejected by you: ${decision.reason}` : 'rejected by you'
+  if (decision.action === 'approve') return 'Approved by you'
+  if (decision.action === 'edit') return `Changed by you to ${JSON.stringify(decision.args)}`
+  return decision.reason ? `Rejected by you: ${decision.reason}` : 'Rejected by you'
 }
 
-// Rebuilds the timeline of a stored conversation. Your past approve and reject clicks are not stored,
-// so those lines are missing from a rebuilt timeline.
-export function stepsFromMessages(messages: AgentMessage[]): Step[] {
-  return messages.map((message) => ({ node: NODE_OF_ROLE[message.role], detail: describeMessage(message) }))
+// The search tool answers with a JSON list of results. Anything else, such as a rejection, is plain text.
+function parseResults(text: string): SearchResult[] | null {
+  try {
+    const value: unknown = JSON.parse(text)
+    return Array.isArray(value) ? (value as SearchResult[]) : null
+  } catch {
+    return null
+  }
+}
+
+function describeMessage(message: AgentMessage): Omit<Step, 'time'>[] {
+  if (message.role === 'human') return [{ kind: 'request', label: 'Request', text: message.text }]
+  if (message.role === 'note') return [{ kind: 'note', label: 'Note to the agent', text: message.text }]
+  if (message.role === 'ai') {
+    if (message.tool_calls.length === 0) return [{ kind: 'profile', label: 'Profile', text: 'Wrote the profile' }]
+    return message.tool_calls.map((call) => {
+      const query = typeof call.args.query === 'string' ? call.args.query : formatToolCall(call)
+      return { kind: 'search', label: 'Search', text: query }
+    })
+  }
+  const results = parseResults(message.text)
+  if (!results) return [{ kind: 'note', label: 'Tool result', text: message.text }]
+  return results.map((result) => ({ kind: 'source', label: 'Result', text: result.title, link: result.link }))
+}
+
+// "earlier" holds the rows already shown, so source numbers continue and a page found twice is listed once.
+export function stepsFromMessages(messages: AgentMessage[], earlier: Step[] = [], time = ''): Step[] {
+  const links = new Set(earlier.map((step) => step.link))
+  const steps: Step[] = []
+  for (const step of messages.flatMap(describeMessage)) {
+    if (step.kind === 'source') {
+      if (links.has(step.link)) continue
+      links.add(step.link)
+      const shown = [...earlier, ...steps].filter((one) => one.kind === 'source').length
+      steps.push({ ...step, time, source: shown + 1 })
+    } else {
+      steps.push({ ...step, time })
+    }
+  }
+  return steps
+}
+
+export function hostOf(link: string): string {
+  try {
+    return new URL(link).host.replace(/^www\./, '')
+  } catch {
+    return link
+  }
 }
