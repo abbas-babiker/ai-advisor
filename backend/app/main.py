@@ -115,6 +115,15 @@ def get_conversation(conversation_id: str) -> dict:
     }
 
 
+#TODO stopping the stream before the delete
+@app.delete("/conversations/{conversation_id}", status_code=204)
+def delete_conversation(conversation_id: str) -> None:
+    if not conversations.delete_conversation(database_path(), conversation_id):
+        raise HTTPException(404, "Conversation not found")
+    get_graph().checkpointer.delete_thread(conversation_id)
+    pending_inputs.pop(conversation_id, None)
+
+
 def take_pending_input(conversation_id: str) -> dict | Command:
     graph_input = pending_inputs.pop(conversation_id, None)
     if graph_input is None:

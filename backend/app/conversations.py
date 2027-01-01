@@ -35,3 +35,10 @@ def list_conversations(database_path: str) -> list[dict]:
     with closing(connect(database_path)) as connection:
         rows = connection.execute(query).fetchall()
     return [{"conversation_id": row[0], "title": row[1], "created_at": row[2]} for row in rows]
+
+
+def delete_conversation(database_path: str, conversation_id: str) -> bool:
+    """Return False when there is no such conversation."""
+    with closing(connect(database_path)) as connection, connection:
+        deleted = connection.execute("DELETE FROM conversations WHERE conversation_id = ?", (conversation_id,))
+        return deleted.rowcount > 0

@@ -148,6 +148,31 @@ def test_get_conversation_is_refused_for_an_unknown_conversation(conversation_id
     assert error.value.status_code == 404
 
 
+def test_a_deleted_conversation_is_gone_from_the_list_and_no_longer_opens(conversation_id):
+    stream_events(conversation_id)
+
+    main.delete_conversation(conversation_id)
+
+    assert main.list_conversations() == []
+    with pytest.raises(HTTPException) as error:
+        main.get_conversation(conversation_id)
+    assert error.value.status_code == 404
+
+
+def test_a_conversation_deleted_before_its_stream_has_nothing_to_stream(conversation_id):
+    main.delete_conversation(conversation_id)
+
+    with pytest.raises(HTTPException) as error:
+        stream_events(conversation_id)
+    assert error.value.status_code == 404
+
+
+def test_delete_is_refused_for_an_unknown_conversation(conversation_id):
+    with pytest.raises(HTTPException) as error:
+        main.delete_conversation("no-such-conversation")
+    assert error.value.status_code == 404
+
+
 def test_stream_is_rejected_when_nothing_is_pending(conversation_id):
     stream_events(conversation_id)
 
