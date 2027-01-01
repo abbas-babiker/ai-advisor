@@ -18,6 +18,9 @@ type Props = {
   onShowResearch: () => void
 }
 
+// The pack covers the first three use cases the consultant keeps, as MAX_COVERED in discovery_pack.py says.
+const MAX_COVERED = 3
+
 // The sources of a use case, each shown by the title of its page.
 export function Sources({ links, steps }: { links: string[]; steps: Step[] }) {
   return (
@@ -81,7 +84,7 @@ export default function UseCases({ useCases, steps, waiting, review, onConfirm, 
         <section className="review-band">
           <div>
             <h2>Choose what goes into the meeting</h2>
-            <p>The agent proposed {useCases.length} use cases. Keep the ones worth discussing and add notes. The discovery pack is built only from what you keep. It covers three at most: the ones with the highest value. The others you keep are listed as parked.</p>
+            <p>The agent proposed {useCases.length} use cases. Keep the ones worth discussing and add notes. The discovery pack is built only from what you keep. It covers three at most: the first three you tick. The others you keep are listed as parked.</p>
           </div>
           <Generate kept={kept.length} total={useCases.length} onClick={confirm} />
         </section>
@@ -99,7 +102,10 @@ export default function UseCases({ useCases, steps, waiting, review, onConfirm, 
       </div>
       <div className="use-cases">
         {useCases.map((useCase, index) => {
-          const isKept = keptIds.includes(useCase.id)
+          // The place of the use case among the kept ones, in the order they were ticked. -1 when it is not kept.
+          const place = keptIds.indexOf(useCase.id)
+          const isKept = place >= 0
+          const fate = place < MAX_COVERED ? 'In the pack' : 'Parked'
           const sentNote = review?.use_case_notes[useCase.id]
           return (
             <article key={useCase.id} className={`use-case ${isKept ? 'kept' : ''}`}>
@@ -110,7 +116,7 @@ export default function UseCases({ useCases, steps, waiting, review, onConfirm, 
                   </button>
                 )}
                 <div className="use-case-head">
-                  <span className="meta">{String(index + 1).padStart(2, '0')} · {useCase.approach}{isKept && ' · Kept'}</span>
+                  <span className="meta">{String(index + 1).padStart(2, '0')} · {useCase.approach}{isKept && ` · ${fate}`}</span>
                   {/* dir="auto" lets Arabic text read from right to left. */}
                   <h3 dir="auto">{useCase.title}</h3>
                 </div>
