@@ -78,3 +78,13 @@ aside { flex: 1 1 340px; min-width: 0; display: flex; flex-direction: column; ga
 .approval { border-color: var(--amber); }
 .approval textarea { font: 13px ui-monospace, monospace; }
 .actions { display: flex; flex-wrap: wrap; gap: 8px; }
+
+/* Phones. The time column of the timeline is dropped: the row needs the width for its text. */
+@media (max-width: 600px) {
+  .hero { padding: 20px 16px; }
+  .columns { padding: 16px; gap: 16px; }
+  .panel, .use-case { padding: 20px 16px; }
+  .timeline li { gap: 10px; }
+  .time { display: none; }
+  .use-case-sources { gap: 10px; }
+}
