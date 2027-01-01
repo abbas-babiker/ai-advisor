@@ -2,7 +2,7 @@
 
 An AI agent that prepares a consultant for a first discovery session with an organization.
 
-**This version (0.2.0)**: enter an organization, watch the agent search the web, and get a short
+**This version (0.3.0)**: enter an organization, watch the agent search the web, and get a short
 profile in which every fact links to its source, followed by 5 to 8 AI use cases, each scored on
 business value and feasibility and linked to its sources.
 

@@ -1,6 +1,6 @@
 [project]
 name = "ai-use-case-advisor"
-version = "0.2.0"
+version = "0.3.0"
 description = "An AI agent that prepares a consultant for a first discovery session"
 requires-python = ">=3.12,<3.13"
 dependencies = [
