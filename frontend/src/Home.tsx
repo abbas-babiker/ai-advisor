@@ -35,6 +35,7 @@ type Props = {
   error: string
   onStart: (request: ResearchRequest) => void
   onOpen: (conversationId: string) => void
+  onDelete: (conversationId: string) => void
 }
 
 function initials(name: string): string {
@@ -110,7 +111,15 @@ function NewDiscovery({ busy, error, onStart }: Pick<Props, 'busy' | 'error' | '
   )
 }
 
-export default function Home({ conversations, busy, error, onStart, onOpen }: Props) {
+export default function Home({ conversations, busy, error, onStart, onOpen, onDelete }: Props) {
+  const [toDelete, setToDelete] = useState<ConversationSummary | null>(null)
+  const confirmation = useRef<HTMLDialogElement>(null)
+
+  function askToDelete(conversation: ConversationSummary) {
+    setToDelete(conversation)
+    confirmation.current?.showModal()
+  }
+
   const dateParts: Intl.DateTimeFormatOptions = { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' }
   const today = new Date().toLocaleDateString('en-GB', dateParts).replace(',', '')
   return (
@@ -146,14 +155,30 @@ export default function Home({ conversations, busy, error, onStart, onOpen }: Pr
                   <span>searches</span>
                 </div>
               </div>
-              <span className={`pill ${conversation.status}`}>
-                {conversation.status === 'ready' && <Icon name="check" size={12} />}
-                {STATUS_TEXT[conversation.status]}
-              </span>
+              <div className="card-foot">
+                <span className={`pill ${conversation.status}`}>
+                  {conversation.status === 'ready' && <Icon name="check" size={12} />}
+                  {STATUS_TEXT[conversation.status]}
+                </span>
+                <button type="button" className="delete" aria-label={`Delete ${conversation.title}`} onClick={() => askToDelete(conversation)}>
+                  <Icon name="trash" size={16} />
+                </button>
+              </div>
             </div>
           </article>
         ))}
       </div>
+      <dialog ref={confirmation} className="modal" aria-labelledby="delete-discovery">
+        {}
+        <form method="dialog">
+          <h2 id="delete-discovery">Delete this discovery?</h2>
+          <p>{toDelete?.title}: its research, profile and use cases are removed. This cannot be undone.</p>
+          <div className="actions">
+            <button className="button outline">Cancel</button>
+            <button className="button danger" onClick={() => toDelete && onDelete(toDelete.conversation_id)}>Delete</button>
+          </div>
+        </form>
+      </dialog>
     </main>
   )
 }

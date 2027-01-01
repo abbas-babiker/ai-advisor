@@ -10,6 +10,7 @@ const PATHS = {
   profile: 'M2.5 7.5l3 3 6-7',
   note: 'M7 3.5v4M7 10.2v.3',
   review: 'M7 3.5v4M7 10.2v.3',
+  trash: 'M2.5 4h9M5.5 4V2.5h3V4M3.5 4l.6 7.5h5.8l.6-7.5M5.8 6.5v3M8.2 6.5v3',
 }
 
 export type IconName = keyof typeof PATHS

@@ -78,6 +78,11 @@ export function fetchConversation(conversationId: string): Promise<StoredConvers
   return getJson(`/conversations/${conversationId}`)
 }
 
+export async function deleteConversation(conversationId: string): Promise<void> {
+  const response = await fetch(`/conversations/${conversationId}`, { method: 'DELETE' })
+  if (!response.ok) throw new Error(`The server answered ${response.status}`)
+}
+
 export async function startConversation(request: ResearchRequest): Promise<string> {
   return (await postJson('/conversations', request)).conversation_id
 }

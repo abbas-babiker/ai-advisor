@@ -51,6 +51,10 @@ export default function App() {
     api.listConversations().then(setConversations, () => setConversations([]))
   }
 
+  function deleteConversation(id: string) {
+    api.deleteConversation(id).then(refreshConversations, refreshConversations)
+  }
+
   function elapsed(): string {
     if (!startedAt.current) return ''
     const seconds = Math.floor((Date.now() - startedAt.current) / 1000)
@@ -180,7 +184,7 @@ export default function App() {
           {pendingCall && <Approval key={pendingCall.id} toolCall={pendingCall} onDecide={decide} />}
         </Research>
       ) : (
-        <Home conversations={conversations} busy={running} error={errorMessage} onStart={start} onOpen={openConversation} />
+        <Home conversations={conversations} busy={running} error={errorMessage} onStart={start} onOpen={openConversation} onDelete={deleteConversation} />
       )}
     </div>
   )
